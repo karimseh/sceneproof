@@ -3,7 +3,13 @@ import "server-only";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { env } from "@/lib/env";
-import * as schema from "./schema";
+import * as appSchema from "./schema";
+import * as authSchema from "./auth-schema";
+
+const databaseSchema = {
+  ...appSchema,
+  ...authSchema,
+};
 
 const globalForDatabase = globalThis as unknown as {
   sceneproofPostgresClient: ReturnType<typeof postgres> | undefined;
@@ -20,4 +26,4 @@ if (process.env.NODE_ENV !== "production") {
   globalForDatabase.sceneproofPostgresClient = client;
 }
 
-export const db = drizzle({ client, schema });
+export const db = drizzle({ client, schema: databaseSchema });
