@@ -15,6 +15,13 @@
       "when": 1788472135416,
       "tag": "0001_third_wildside",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1788474682322,
+      "tag": "0002_nebulous_psylocke",
+      "breakpoints": true
     }
   ]
 }
