@@ -104,6 +104,22 @@ function setModelWireframe(model: THREE.Object3D, enabled: boolean) {
   }
 }
 
+function getObjectDisplayName(object: THREE.Object3D) {
+  let current: THREE.Object3D | null = object;
+
+  while (current) {
+    const name = current.name.trim();
+
+    if (name) {
+      return name;
+    }
+
+    current = current.parent;
+  }
+
+  return "Unnamed mesh";
+}
+
 function disposeModel(model: THREE.Object3D) {
   const geometries = new Set<THREE.BufferGeometry>();
   const materials = new Set<THREE.Material>();
@@ -157,6 +173,7 @@ export function ModelViewer({ modelUrl, modelName }: ModelViewerProps) {
   const [statistics, setStatistics] = useState<ModelStatistics | null>(null);
 
   const [isStatisticsVisible, setIsStatisticsVisible] = useState(false);
+  const [selectedMeshName, setSelectedMeshName] = useState<string | null>(null);
 
   useEffect(() => {
     function handleFullscreenChange() {
@@ -175,10 +192,12 @@ export function ModelViewer({ modelUrl, modelName }: ModelViewerProps) {
     const canvas = canvasRef.current;
     let gridHelper: THREE.GridHelper | null = null;
     let wireframeEnabled = false;
+    let selectionHelper: THREE.BoxHelper | null = null;
     if (!container || !canvas) {
       return;
     }
     const viewerContainer = container;
+    const viewerCanvas = canvas;
     let disposed = false;
     let loadedModel: THREE.Object3D | null = null;
     let animationMixer: THREE.AnimationMixer | null = null;
@@ -235,6 +254,107 @@ export function ModelViewer({ modelUrl, modelName }: ModelViewerProps) {
 
     const resizeObserver = new ResizeObserver(resizeViewer);
     resizeObserver.observe(viewerContainer);
+
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+
+    let pointerDown: {
+      id: number;
+      x: number;
+      y: number;
+    } | null = null;
+
+    function clearSelection() {
+      if (selectionHelper) {
+        scene.remove(selectionHelper);
+        selectionHelper.dispose();
+        selectionHelper = null;
+      }
+
+      setSelectedMeshName(null);
+    }
+
+    function selectObject(object: THREE.Object3D) {
+      if (selectionHelper) {
+        scene.remove(selectionHelper);
+        selectionHelper.dispose();
+      }
+
+      selectionHelper = new THREE.BoxHelper(object, 0xfacc15);
+      selectionHelper.material.depthTest = false;
+      selectionHelper.material.transparent = true;
+      selectionHelper.material.opacity = 0.9;
+      selectionHelper.renderOrder = 10;
+
+      scene.add(selectionHelper);
+      setSelectedMeshName(getObjectDisplayName(object));
+    }
+
+    function handlePointerDown(event: PointerEvent) {
+      if (event.button !== 0) {
+        return;
+      }
+
+      pointerDown = {
+        id: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+      };
+    }
+
+    function handlePointerUp(event: PointerEvent) {
+      if (
+        !pointerDown ||
+        pointerDown.id !== event.pointerId ||
+        event.button !== 0
+      ) {
+        return;
+      }
+
+      const movement = Math.hypot(
+        event.clientX - pointerDown.x,
+        event.clientY - pointerDown.y,
+      );
+
+      pointerDown = null;
+
+      // Orbiting the camera should not select a mesh.
+      if (movement > 5 || !loadedModel) {
+        return;
+      }
+
+      const bounds = viewerCanvas.getBoundingClientRect();
+
+      if (bounds.width === 0 || bounds.height === 0) {
+        return;
+      }
+
+      pointer.set(
+        ((event.clientX - bounds.left) / bounds.width) * 2 - 1,
+        -((event.clientY - bounds.top) / bounds.height) * 2 + 1,
+      );
+
+      raycaster.setFromCamera(pointer, camera);
+
+      const intersection = raycaster
+        .intersectObject(loadedModel, true)
+        .find((result) => result.object instanceof THREE.Mesh);
+
+      if (!intersection || !(intersection.object instanceof THREE.Mesh)) {
+        clearSelection();
+        return;
+      }
+
+      selectObject(intersection.object);
+    }
+
+    function handlePointerCancel() {
+      pointerDown = null;
+    }
+
+    viewerCanvas.addEventListener("pointerdown", handlePointerDown);
+    viewerCanvas.addEventListener("pointerup", handlePointerUp);
+    viewerCanvas.addEventListener("pointercancel", handlePointerCancel);
 
     const loader = new GLTFLoader();
     loader.load(
@@ -304,6 +424,7 @@ export function ModelViewer({ modelUrl, modelName }: ModelViewerProps) {
       previousTime = time;
       animationMixer?.update(deltaSeconds);
       controls.update();
+      selectionHelper?.update();
       renderer.render(scene, camera);
     });
 
@@ -315,6 +436,14 @@ export function ModelViewer({ modelUrl, modelName }: ModelViewerProps) {
       renderer.setAnimationLoop(null);
       resizeObserver.disconnect();
       controls.dispose();
+      viewerCanvas.removeEventListener("pointerdown", handlePointerDown);
+      viewerCanvas.removeEventListener("pointerup", handlePointerUp);
+      viewerCanvas.removeEventListener("pointercancel", handlePointerCancel);
+
+      if (selectionHelper) {
+        scene.remove(selectionHelper);
+        selectionHelper.dispose();
+      }
 
       if (loadedModel) {
         animationMixer?.stopAllAction();
@@ -517,6 +646,19 @@ export function ModelViewer({ modelUrl, modelName }: ModelViewerProps) {
               <path d="M22 20H2" />
             </svg>
           </button>
+        </div>
+      )}
+      {status === "ready" && selectedMeshName && (
+        <div className="absolute bottom-3 right-3 z-10 max-w-60 rounded-xl border border-yellow-400/30 bg-black/70 px-4 py-3 text-sm text-white shadow-xl backdrop-blur">
+          <p className="text-xs font-medium uppercase tracking-wide text-yellow-400">
+            Selected mesh
+          </p>
+
+          <p className="mt-1 truncate font-medium">{selectedMeshName}</p>
+
+          <p className="mt-1 text-xs text-zinc-400">
+            Click empty space to clear.
+          </p>
         </div>
       )}
       {status === "ready" && isStatisticsVisible && statistics && (
