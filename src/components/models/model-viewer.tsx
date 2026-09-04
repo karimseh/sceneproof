@@ -5,6 +5,10 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import {
+  getModelStatistics,
+  type ModelStatistics,
+} from "@/lib/three/model-statistics";
 
 type ModelViewerProps = {
   modelUrl: string;
@@ -150,6 +154,9 @@ export function ModelViewer({ modelUrl, modelName }: ModelViewerProps) {
   const toggleWireframeRef = useRef<(() => void) | null>(null);
   const [isWireframeEnabled, setIsWireframeEnabled] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [statistics, setStatistics] = useState<ModelStatistics | null>(null);
+
+  const [isStatisticsVisible, setIsStatisticsVisible] = useState(false);
 
   useEffect(() => {
     function handleFullscreenChange() {
@@ -239,6 +246,7 @@ export function ModelViewer({ modelUrl, modelName }: ModelViewerProps) {
         }
 
         loadedModel = gltf.scene;
+        setStatistics(getModelStatistics(loadedModel, gltf.animations.length));
         scene.add(loadedModel);
         toggleWireframeRef.current = () => {
           if (!loadedModel) {
@@ -472,6 +480,80 @@ export function ModelViewer({ modelUrl, modelName }: ModelViewerProps) {
               )}
             </svg>
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setIsStatisticsVisible((visible) => !visible);
+            }}
+            aria-label={
+              isStatisticsVisible
+                ? "Hide model statistics"
+                : "Show model statistics"
+            }
+            aria-expanded={isStatisticsVisible}
+            title={
+              isStatisticsVisible
+                ? "Hide model statistics"
+                : "Show model statistics"
+            }
+            className={`grid size-10 place-items-center rounded-lg border border-white/10 text-white backdrop-blur transition hover:bg-white/15 ${
+              isStatisticsVisible ? "bg-white/20" : "bg-black/60"
+            }`}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              width="18"
+              height="18"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M4 20V10" />
+              <path d="M10 20V4" />
+              <path d="M16 20v-7" />
+              <path d="M22 20H2" />
+            </svg>
+          </button>
+        </div>
+      )}
+      {status === "ready" && isStatisticsVisible && statistics && (
+        <div className="absolute bottom-3 left-3 z-10 w-60 rounded-xl border border-white/10 bg-black/70 p-4 text-sm text-white shadow-xl backdrop-blur">
+          <p className="font-medium">Model statistics</p>
+
+          <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3">
+            <div>
+              <dt className="text-xs text-zinc-400">Meshes</dt>
+              <dd>{statistics.meshes.toLocaleString()}</dd>
+            </div>
+
+            <div>
+              <dt className="text-xs text-zinc-400">Vertices</dt>
+              <dd>{statistics.vertices.toLocaleString()}</dd>
+            </div>
+
+            <div>
+              <dt className="text-xs text-zinc-400">Triangles</dt>
+              <dd>{statistics.triangles.toLocaleString()}</dd>
+            </div>
+
+            <div>
+              <dt className="text-xs text-zinc-400">Materials</dt>
+              <dd>{statistics.materials.toLocaleString()}</dd>
+            </div>
+
+            <div>
+              <dt className="text-xs text-zinc-400">Textures</dt>
+              <dd>{statistics.textures.toLocaleString()}</dd>
+            </div>
+
+            <div>
+              <dt className="text-xs text-zinc-400">Animations</dt>
+              <dd>{statistics.animations.toLocaleString()}</dd>
+            </div>
+          </dl>
         </div>
       )}
 
