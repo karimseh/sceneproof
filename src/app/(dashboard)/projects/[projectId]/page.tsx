@@ -3,6 +3,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { getProjectForCurrentWorkspace } from "@/data/projects";
+import { getCurrentWorkspaceMembership } from "@/data/workspaces";
+import { ModelUpload } from "@/components/models/model-upload";
 
 type ProjectPageProps = {
   params: Promise<{
@@ -23,7 +25,10 @@ export async function generateMetadata({
 
 export default async function ProjectPage({ params }: ProjectPageProps) {
   const { projectId } = await params;
-  const project = await getProjectForCurrentWorkspace(projectId);
+  const [project, membership] = await Promise.all([
+    getProjectForCurrentWorkspace(projectId),
+    getCurrentWorkspaceMembership(),
+  ]);
 
   if (!project) {
     notFound();
@@ -59,6 +64,10 @@ export default async function ProjectPage({ params }: ProjectPageProps) {
             <p className="mt-2 text-sm text-zinc-500">
               The uploaded model will appear here.
             </p>
+
+            {membership?.role !== "viewer" && (
+              <ModelUpload projectId={project.id} />
+            )}
           </div>
         </section>
 
