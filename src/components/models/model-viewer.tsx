@@ -15,10 +15,10 @@ function frameModel(
   model: THREE.Object3D,
   camera: THREE.PerspectiveCamera,
   controls: OrbitControls,
-) {
+): THREE.Box3 | null {
   const boundingBox = new THREE.Box3().setFromObject(model);
   if (boundingBox.isEmpty()) {
-    return;
+    return null;
   }
   const boundingSphere = boundingBox.getBoundingSphere(new THREE.Sphere());
   const verticalFov = THREE.MathUtils.degToRad(camera.fov);
@@ -39,6 +39,65 @@ function frameModel(
   controls.minDistance = boundingSphere.radius * 0.1;
   controls.maxDistance = boundingSphere.radius * 20;
   controls.update();
+
+  return boundingBox;
+}
+
+function createModelGrid(bounds: THREE.Box3) {
+  const size = bounds.getSize(new THREE.Vector3());
+  const center = bounds.getCenter(new THREE.Vector3());
+  const largestDimension = Math.max(size.x, size.y, size.z);
+
+  if (largestDimension <= 0) {
+    return null;
+  }
+
+  const gridSize = largestDimension * 2;
+  const grid = new THREE.GridHelper(gridSize, 20, 0x71717a, 0x3f3f46);
+
+  grid.position.set(center.x, bounds.min.y - gridSize * 0.002, center.z);
+
+  grid.material.transparent = true;
+  grid.material.opacity = 0.4;
+  grid.material.depthWrite = false;
+  grid.visible = false;
+
+  return grid;
+}
+
+type WireframeMaterial = THREE.Material & {
+  wireframe: boolean;
+};
+
+function supportsWireframe(
+  material: THREE.Material,
+): material is WireframeMaterial {
+  return "wireframe" in material;
+}
+
+function setModelWireframe(model: THREE.Object3D, enabled: boolean) {
+  const materials = new Set<THREE.Material>();
+
+  model.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) {
+      return;
+    }
+
+    const objectMaterials = Array.isArray(object.material)
+      ? object.material
+      : [object.material];
+
+    for (const material of objectMaterials) {
+      materials.add(material);
+    }
+  });
+
+  for (const material of materials) {
+    if (supportsWireframe(material)) {
+      material.wireframe = enabled;
+      material.needsUpdate = true;
+    }
+  }
 }
 
 function disposeModel(model: THREE.Object3D) {
@@ -82,13 +141,33 @@ function disposeModel(model: THREE.Object3D) {
 export function ModelViewer({ modelUrl, modelName }: ModelViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-
+  const resetCameraRef = useRef<(() => void) | null>(null);
+  const toggleGridRef = useRef<(() => void) | null>(null);
+  const [isGridVisible, setIsGridVisible] = useState(false);
   const [status, setStatus] = useState<"loading" | "ready" | "error">(
     "loading",
   );
+  const toggleWireframeRef = useRef<(() => void) | null>(null);
+  const [isWireframeEnabled, setIsWireframeEnabled] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  useEffect(() => {
+    function handleFullscreenChange() {
+      setIsFullscreen(document.fullscreenElement === containerRef.current);
+    }
+
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+
+    return () => {
+      document.removeEventListener("fullscreenchange", handleFullscreenChange);
+    };
+  }, []);
+
   useEffect(() => {
     const container = containerRef.current;
     const canvas = canvasRef.current;
+    let gridHelper: THREE.GridHelper | null = null;
+    let wireframeEnabled = false;
     if (!container || !canvas) {
       return;
     }
@@ -161,7 +240,35 @@ export function ModelViewer({ modelUrl, modelName }: ModelViewerProps) {
 
         loadedModel = gltf.scene;
         scene.add(loadedModel);
-        frameModel(loadedModel, camera, controls);
+        toggleWireframeRef.current = () => {
+          if (!loadedModel) {
+            return;
+          }
+
+          wireframeEnabled = !wireframeEnabled;
+
+          setModelWireframe(loadedModel, wireframeEnabled);
+          setIsWireframeEnabled(wireframeEnabled);
+        };
+        const modelBounds = frameModel(loadedModel, camera, controls);
+
+        if (modelBounds) {
+          const grid = createModelGrid(modelBounds);
+
+          if (grid) {
+            gridHelper = grid;
+            scene.add(grid);
+
+            toggleGridRef.current = () => {
+              grid.visible = !grid.visible;
+              setIsGridVisible(grid.visible);
+            };
+          }
+        }
+        controls.saveState();
+        resetCameraRef.current = () => {
+          controls.reset();
+        };
 
         if (gltf.animations.length > 0) {
           animationMixer = new THREE.AnimationMixer(loadedModel);
@@ -194,6 +301,9 @@ export function ModelViewer({ modelUrl, modelName }: ModelViewerProps) {
 
     return () => {
       disposed = true;
+      resetCameraRef.current = null;
+      toggleGridRef.current = null;
+      toggleWireframeRef.current = null;
       renderer.setAnimationLoop(null);
       resizeObserver.disconnect();
       controls.dispose();
@@ -207,9 +317,36 @@ export function ModelViewer({ modelUrl, modelName }: ModelViewerProps) {
       }
 
       environmentRenderTarget.dispose();
+      if (gridHelper) {
+        scene.remove(gridHelper);
+        gridHelper.dispose();
+      }
       renderer.dispose();
     };
   }, [modelUrl]);
+
+  async function toggleFullscreen() {
+    const container = containerRef.current;
+
+    if (!container) {
+      return;
+    }
+
+    try {
+      if (document.fullscreenElement === container) {
+        await document.exitFullscreen();
+        return;
+      }
+
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      }
+
+      await container.requestFullscreen();
+    } catch (error) {
+      console.error("Could not change fullscreen mode:", error);
+    }
+  }
 
   return (
     <div ref={containerRef} className="relative h-full w-full">
@@ -218,6 +355,125 @@ export function ModelViewer({ modelUrl, modelName }: ModelViewerProps) {
         className="block h-full w-full"
         aria-label={`Interactive 3D viewer showing ${modelName}`}
       />
+      {status === "ready" && (
+        <div className="absolute left-3 top-3 z-10 flex gap-2">
+          <button
+            type="button"
+            onClick={() => resetCameraRef.current?.()}
+            aria-label="Reset camera"
+            title="Reset camera"
+            className="grid size-10 place-items-center rounded-lg border border-white/10 bg-black/60 text-white backdrop-blur transition hover:bg-white/15"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              width="18"
+              height="18"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M3 12a9 9 0 1 0 3-6.7" />
+              <path d="M3 4v6h6" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleGridRef.current?.()}
+            aria-label={isGridVisible ? "Hide grid" : "Show grid"}
+            aria-pressed={isGridVisible}
+            title={isGridVisible ? "Hide grid" : "Show grid"}
+            className={`grid size-10 place-items-center rounded-lg border border-white/10 text-white backdrop-blur transition hover:bg-white/15 ${
+              isGridVisible ? "bg-white/20" : "bg-black/60"
+            }`}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              width="18"
+              height="18"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M3 3h18v18H3z" />
+              <path d="M3 9h18M3 15h18M9 3v18M15 3v18" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleWireframeRef.current?.()}
+            aria-label={
+              isWireframeEnabled ? "Disable wireframe" : "Enable wireframe"
+            }
+            aria-pressed={isWireframeEnabled}
+            title={
+              isWireframeEnabled ? "Disable wireframe" : "Enable wireframe"
+            }
+            className={`grid size-10 place-items-center rounded-lg border border-white/10 text-white backdrop-blur transition hover:bg-white/15 ${
+              isWireframeEnabled ? "bg-white/20" : "bg-black/60"
+            }`}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              width="18"
+              height="18"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="m12 3 9 18H3L12 3Z" />
+              <path d="M12 3v18" />
+              <path d="m3 21 14-9" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+            aria-pressed={isFullscreen}
+            title={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+            className={`grid size-10 place-items-center rounded-lg border border-white/10 text-white backdrop-blur transition hover:bg-white/15 ${
+              isFullscreen ? "bg-white/20" : "bg-black/60"
+            }`}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              width="18"
+              height="18"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              {isFullscreen ? (
+                <>
+                  <path d="M3 8h5V3" />
+                  <path d="M21 8h-5V3" />
+                  <path d="M3 16h5v5" />
+                  <path d="M21 16h-5v5" />
+                </>
+              ) : (
+                <>
+                  <path d="M8 3H3v5" />
+                  <path d="M16 3h5v5" />
+                  <path d="M8 21H3v-5" />
+                  <path d="M16 21h5v-5" />
+                </>
+              )}
+            </svg>
+          </button>
+        </div>
+      )}
 
       {status === "loading" && (
         <div className="pointer-events-none absolute inset-0 grid place-items-center bg-black/40">
