@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import Link from "next/link";
 
 import { CreateProjectDialog } from "@/components/projects/create-project-dialog";
 import { getCurrentWorkspaceProjects } from "@/data/projects";
@@ -47,31 +48,33 @@ export default async function DashboardPage() {
       ) : (
         <section className="mt-10 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {projects.map((project) => (
-            <article
-              key={project.id}
-              className="rounded-xl border border-white/10 bg-zinc-900 p-5"
-            >
-              <div className="flex items-start justify-between gap-4">
-                <h2 className="font-medium">{project.name}</h2>
-
-                <span className="rounded-full bg-white/5 px-2 py-1 text-xs capitalize text-zinc-400">
-                  {project.status.replace("_", " ")}
-                </span>
-              </div>
-
-              <p className="mt-3 line-clamp-2 text-sm text-zinc-400">
-                {project.description || "No description"}
-              </p>
-
-              <time
-                dateTime={project.createdAt.toISOString()}
-                className="mt-5 block text-xs text-zinc-500"
+            <article key={project.id}>
+              <Link
+                href={`/projects/${project.id}`}
+                className="block rounded-xl border border-white/10 bg-zinc-900 p-5 transition hover:border-violet-400/50 hover:bg-zinc-800"
               >
-                Created{" "}
-                {project.createdAt.toLocaleDateString("en-US", {
-                  dateStyle: "medium",
-                })}
-              </time>
+                <div className="flex items-start justify-between gap-4">
+                  <h2 className="font-medium">{project.name}</h2>
+
+                  <span className="rounded-full bg-white/5 px-2 py-1 text-xs capitalize text-zinc-400">
+                    {project.status.replace("_", " ")}
+                  </span>
+                </div>
+
+                <p className="mt-3 line-clamp-2 text-sm text-zinc-400">
+                  {project.description || "No description"}
+                </p>
+
+                <time
+                  dateTime={project.createdAt.toISOString()}
+                  className="mt-5 block text-xs text-zinc-500"
+                >
+                  Created{" "}
+                  {project.createdAt.toLocaleDateString("en-US", {
+                    dateStyle: "medium",
+                  })}
+                </time>
+              </Link>
             </article>
           ))}
         </section>
