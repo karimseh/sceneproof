@@ -1,6 +1,7 @@
 import {
   index,
   bigint,
+  doublePrecision,
   integer,
   pgEnum,
   pgTable,
@@ -32,6 +33,11 @@ export const modelVersionStatus = pgEnum("model_version_status", [
   "processing",
   "ready",
   "failed",
+]);
+
+export const annotationStatus = pgEnum("annotation_status", [
+  "open",
+  "resolved",
 ]);
 
 export const workspaces = pgTable(
@@ -141,6 +147,50 @@ export const modelVersions = pgTable(
   ],
 );
 
+export const annotations = pgTable(
+  "annotations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+
+    modelVersionId: uuid("model_version_id")
+      .notNull()
+      .references(() => modelVersions.id, {
+        onDelete: "cascade",
+      }),
+
+    authorUserId: text("author_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+
+    body: text("body").notNull(),
+
+    meshName: text("mesh_name"),
+
+    gltfNodeIndex: integer("gltf_node_index"),
+
+    positionX: doublePrecision("position_x").notNull(),
+    positionY: doublePrecision("position_y").notNull(),
+    positionZ: doublePrecision("position_z").notNull(),
+
+    status: annotationStatus("status").default("open").notNull(),
+
+    createdAt: timestamp("created_at", {
+      withTimezone: true,
+    })
+      .defaultNow()
+      .notNull(),
+
+    updatedAt: timestamp("updated_at", {
+      withTimezone: true,
+    })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index("annotations_model_version_id_idx").on(table.modelVersionId),
+  ],
+);
+
 export const workspacesRelations = relations(workspaces, ({ many }) => ({
   projects: many(projects),
   members: many(workspaceMembers),
@@ -154,13 +204,29 @@ export const projectsRelations = relations(projects, ({ one, many }) => ({
   modelVersions: many(modelVersions),
 }));
 
-export const modelVersionsRelations = relations(modelVersions, ({ one }) => ({
-  project: one(projects, {
-    fields: [modelVersions.projectId],
-    references: [projects.id],
+export const modelVersionsRelations = relations(
+  modelVersions,
+  ({ one, many }) => ({
+    project: one(projects, {
+      fields: [modelVersions.projectId],
+      references: [projects.id],
+    }),
+    uploadedBy: one(user, {
+      fields: [modelVersions.uploadedByUserId],
+      references: [user.id],
+    }),
+    annotations: many(annotations),
   }),
-  uploadedBy: one(user, {
-    fields: [modelVersions.uploadedByUserId],
+);
+
+export const annotationsRelations = relations(annotations, ({ one }) => ({
+  modelVersion: one(modelVersions, {
+    fields: [annotations.modelVersionId],
+    references: [modelVersions.id],
+  }),
+
+  author: one(user, {
+    fields: [annotations.authorUserId],
     references: [user.id],
   }),
 }));
@@ -187,6 +253,9 @@ export type NewProject = typeof projects.$inferInsert;
 
 export type ModelVersion = typeof modelVersions.$inferSelect;
 export type NewModelVersion = typeof modelVersions.$inferInsert;
+
+export type Annotation = typeof annotations.$inferSelect;
+export type NewAnnotation = typeof annotations.$inferInsert;
 
 export type WorkspaceMember = typeof workspaceMembers.$inferSelect;
 export type NewWorkspaceMember = typeof workspaceMembers.$inferInsert;

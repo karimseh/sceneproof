@@ -6,3 +6,4 @@ build
 package-lock.json
 next-env.d.ts
 public/models
+drizzle/meta
