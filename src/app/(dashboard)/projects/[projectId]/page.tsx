@@ -5,6 +5,8 @@ import { notFound } from "next/navigation";
 import { getProjectForCurrentWorkspace } from "@/data/projects";
 import { getCurrentWorkspaceMembership } from "@/data/workspaces";
 import { ModelUpload } from "@/components/models/model-upload";
+import { ModelViewer } from "@/components/models/model-viewer";
+import { getLatestReadyModelForCurrentWorkspace } from "@/data/models";
 
 type ProjectPageProps = {
   params: Promise<{
@@ -25,9 +27,10 @@ export async function generateMetadata({
 
 export default async function ProjectPage({ params }: ProjectPageProps) {
   const { projectId } = await params;
-  const [project, membership] = await Promise.all([
+  const [project, membership, latestModel] = await Promise.all([
     getProjectForCurrentWorkspace(projectId),
     getCurrentWorkspaceMembership(),
+    getLatestReadyModelForCurrentWorkspace(projectId),
   ]);
 
   if (!project) {
@@ -58,17 +61,24 @@ export default async function ProjectPage({ params }: ProjectPageProps) {
       </header>
 
       <div className="mt-10 grid gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
-        <section className="flex aspect-video items-center justify-center rounded-2xl border border-white/10 bg-black">
-          <div className="text-center">
-            <p className="font-medium">3D viewer</p>
-            <p className="mt-2 text-sm text-zinc-500">
-              The uploaded model will appear here.
-            </p>
+        <section className="aspect-video overflow-hidden rounded-2xl border border-white/10 bg-black">
+          {latestModel ? (
+            <ModelViewer
+              key={latestModel.id}
+              modelUrl={latestModel.downloadUrl}
+              modelName={latestModel.originalFilename}
+            />
+          ) : (
+            <div className="flex h-full items-center justify-center p-8 text-center">
+              <div>
+                <p className="font-medium">No model uploaded</p>
 
-            {membership?.role !== "viewer" && (
-              <ModelUpload projectId={project.id} />
-            )}
-          </div>
+                <p className="mt-2 text-sm text-zinc-500">
+                  Upload a GLB model to start reviewing it.
+                </p>
+              </div>
+            </div>
+          )}
         </section>
 
         <aside className="rounded-2xl border border-white/10 bg-zinc-900 p-5">
@@ -77,6 +87,26 @@ export default async function ProjectPage({ params }: ProjectPageProps) {
           <p className="mt-3 text-sm leading-6 text-zinc-400">
             Comments, annotations, and approval history will appear here.
           </p>
+
+          {latestModel && (
+            <div className="mt-6 rounded-xl border border-white/10 bg-black/20 p-4">
+              <p className="text-xs font-medium uppercase tracking-wide text-zinc-500">
+                Current model
+              </p>
+
+              <p className="mt-2 truncate text-sm font-medium">
+                {latestModel.originalFilename}
+              </p>
+
+              <p className="mt-1 text-xs text-zinc-500">
+                Version {latestModel.version}
+              </p>
+            </div>
+          )}
+
+          {membership?.role !== "viewer" && (
+            <ModelUpload projectId={project.id} />
+          )}
         </aside>
       </div>
     </>
