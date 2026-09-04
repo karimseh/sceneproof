@@ -9,10 +9,12 @@ import {
   getModelStatistics,
   type ModelStatistics,
 } from "@/lib/three/model-statistics";
+import type { ModelAnnotation } from "@/types/annotations";
 
 type ModelViewerProps = {
   modelUrl: string;
   modelName: string;
+  annotations: readonly ModelAnnotation[];
 };
 
 function frameModel(
@@ -83,7 +85,10 @@ function setModelWireframe(model: THREE.Object3D, enabled: boolean) {
   const materials = new Set<THREE.Material>();
 
   model.traverse((object) => {
-    if (!(object instanceof THREE.Mesh)) {
+    if (
+      !(object instanceof THREE.Mesh) ||
+      object.userData.isAnnotationPin === true
+    ) {
       return;
     }
 
@@ -118,6 +123,53 @@ function getObjectDisplayName(object: THREE.Object3D) {
   }
 
   return "Unnamed mesh";
+}
+
+function createAnnotationPins(
+  annotations: readonly ModelAnnotation[],
+  modelBounds: THREE.Box3,
+) {
+  if (annotations.length === 0) {
+    return null;
+  }
+
+  const size = modelBounds.getSize(new THREE.Vector3());
+  const largestDimension = Math.max(size.x, size.y, size.z);
+
+  if (largestDimension <= 0) {
+    return null;
+  }
+
+  const group = new THREE.Group();
+  group.name = "Annotation pins";
+
+  const geometry = new THREE.SphereGeometry(largestDimension * 0.012, 16, 16);
+
+  for (const [index, annotation] of annotations.entries()) {
+    const material = new THREE.MeshBasicMaterial({
+      color: annotation.status === "resolved" ? 0x34d399 : 0xfacc15,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+    });
+
+    const pin = new THREE.Mesh(geometry, material);
+
+    pin.name = `Annotation ${index + 1}`;
+    pin.position.set(
+      annotation.position.x,
+      annotation.position.y,
+      annotation.position.z,
+    );
+
+    pin.renderOrder = 100;
+    pin.userData.isAnnotationPin = true;
+    pin.userData.annotationId = annotation.id;
+
+    group.add(pin);
+  }
+
+  return group;
 }
 
 function disposeModel(model: THREE.Object3D) {
@@ -158,7 +210,11 @@ function disposeModel(model: THREE.Object3D) {
   }
 }
 
-export function ModelViewer({ modelUrl, modelName }: ModelViewerProps) {
+export function ModelViewer({
+  modelUrl,
+  modelName,
+  annotations,
+}: ModelViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const resetCameraRef = useRef<(() => void) | null>(null);
@@ -338,8 +394,11 @@ export function ModelViewer({ modelUrl, modelName }: ModelViewerProps) {
 
       const intersection = raycaster
         .intersectObject(loadedModel, true)
-        .find((result) => result.object instanceof THREE.Mesh);
-
+        .find(
+          (result) =>
+            result.object instanceof THREE.Mesh &&
+            result.object.userData.isAnnotationPin !== true,
+        );
       if (!intersection || !(intersection.object instanceof THREE.Mesh)) {
         clearSelection();
         return;
@@ -382,7 +441,11 @@ export function ModelViewer({ modelUrl, modelName }: ModelViewerProps) {
 
         if (modelBounds) {
           const grid = createModelGrid(modelBounds);
+          const annotationPins = createAnnotationPins(annotations, modelBounds);
 
+          if (annotationPins) {
+            loadedModel.add(annotationPins);
+          }
           if (grid) {
             gridHelper = grid;
             scene.add(grid);
@@ -460,7 +523,7 @@ export function ModelViewer({ modelUrl, modelName }: ModelViewerProps) {
       }
       renderer.dispose();
     };
-  }, [modelUrl]);
+  }, [annotations, modelUrl]);
 
   async function toggleFullscreen() {
     const container = containerRef.current;

@@ -7,6 +7,7 @@ import { getCurrentWorkspaceMembership } from "@/data/workspaces";
 import { ModelUpload } from "@/components/models/model-upload";
 import { ModelViewer } from "@/components/models/model-viewer";
 import { getLatestReadyModelForCurrentWorkspace } from "@/data/models";
+import { getAnnotationsForModelVersion } from "@/data/annotations";
 
 type ProjectPageProps = {
   params: Promise<{
@@ -36,6 +37,9 @@ export default async function ProjectPage({ params }: ProjectPageProps) {
   if (!project) {
     notFound();
   }
+  const modelAnnotations = latestModel
+    ? await getAnnotationsForModelVersion(latestModel.id)
+    : [];
 
   return (
     <>
@@ -67,6 +71,7 @@ export default async function ProjectPage({ params }: ProjectPageProps) {
               key={latestModel.id}
               modelUrl={latestModel.downloadUrl}
               modelName={latestModel.originalFilename}
+              annotations={modelAnnotations}
             />
           ) : (
             <div className="flex h-full items-center justify-center p-8 text-center">
