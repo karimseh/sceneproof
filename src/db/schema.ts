@@ -1,5 +1,7 @@
 import {
   index,
+  bigint,
+  integer,
   pgEnum,
   pgTable,
   text,
@@ -23,6 +25,13 @@ export const workspaceRole = pgEnum("workspace_role", [
   "admin",
   "member",
   "viewer",
+]);
+
+export const modelVersionStatus = pgEnum("model_version_status", [
+  "pending_upload",
+  "processing",
+  "ready",
+  "failed",
 ]);
 
 export const workspaces = pgTable(
@@ -87,15 +96,72 @@ export const projects = pgTable(
   (table) => [index("projects_workspace_id_idx").on(table.workspaceId)],
 );
 
+export const modelVersions = pgTable(
+  "model_versions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+
+    version: integer("version").notNull(),
+
+    originalFilename: text("original_filename").notNull(),
+
+    storageKey: text("storage_key").notNull(),
+
+    contentType: text("content_type").notNull(),
+
+    fileSizeBytes: bigint("file_size_bytes", {
+      mode: "number",
+    }).notNull(),
+
+    status: modelVersionStatus("status").default("pending_upload").notNull(),
+
+    uploadedByUserId: text("uploaded_by_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("model_versions_project_version_unique").on(
+      table.projectId,
+      table.version,
+    ),
+    uniqueIndex("model_versions_storage_key_unique").on(table.storageKey),
+    index("model_versions_project_id_idx").on(table.projectId),
+  ],
+);
+
 export const workspacesRelations = relations(workspaces, ({ many }) => ({
   projects: many(projects),
   members: many(workspaceMembers),
 }));
 
-export const projectsRelations = relations(projects, ({ one }) => ({
+export const projectsRelations = relations(projects, ({ one, many }) => ({
   workspace: one(workspaces, {
     fields: [projects.workspaceId],
     references: [workspaces.id],
+  }),
+  modelVersions: many(modelVersions),
+}));
+
+export const modelVersionsRelations = relations(modelVersions, ({ one }) => ({
+  project: one(projects, {
+    fields: [modelVersions.projectId],
+    references: [projects.id],
+  }),
+  uploadedBy: one(user, {
+    fields: [modelVersions.uploadedByUserId],
+    references: [user.id],
   }),
 }));
 
@@ -118,6 +184,9 @@ export type NewWorkspace = typeof workspaces.$inferInsert;
 
 export type Project = typeof projects.$inferSelect;
 export type NewProject = typeof projects.$inferInsert;
+
+export type ModelVersion = typeof modelVersions.$inferSelect;
+export type NewModelVersion = typeof modelVersions.$inferInsert;
 
 export type WorkspaceMember = typeof workspaceMembers.$inferSelect;
 export type NewWorkspaceMember = typeof workspaceMembers.$inferInsert;
