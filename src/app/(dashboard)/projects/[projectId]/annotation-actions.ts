@@ -30,6 +30,11 @@ const createAnnotationSchema = z.object({
   }),
 });
 
+const updateAnnotationStatusSchema = z.object({
+  annotationId: z.uuid(),
+  status: z.enum(["open", "resolved"]),
+});
+
 export type CreateAnnotationResult =
   | {
       success: true;
@@ -39,6 +44,9 @@ export type CreateAnnotationResult =
       success: false;
       error: string;
     };
+
+export type UpdateAnnotationStatusResult =
+  { success: true } | { success: false; error: string };
 
 export async function createAnnotation(
   input: unknown,
@@ -117,6 +125,75 @@ export async function createAnnotation(
     return {
       success: false,
       error: "Failed to create annotation.",
+    };
+  }
+}
+
+export async function updateAnnotationStatus(
+  input: unknown,
+): Promise<UpdateAnnotationStatusResult> {
+  const validation = updateAnnotationStatusSchema.safeParse(input);
+
+  if (!validation.success) {
+    return {
+      success: false,
+      error: "Invalid annotation status.",
+    };
+  }
+
+  const membership = await getCurrentWorkspaceMembership();
+
+  if (!membership || membership.role === "viewer") {
+    return {
+      success: false,
+      error: "You do not have permission to update annotations.",
+    };
+  }
+
+  try {
+    const [annotation] = await db
+      .select({
+        id: annotations.id,
+        projectId: modelVersions.projectId,
+      })
+      .from(annotations)
+      .innerJoin(
+        modelVersions,
+        eq(annotations.modelVersionId, modelVersions.id),
+      )
+      .innerJoin(projects, eq(modelVersions.projectId, projects.id))
+      .where(
+        and(
+          eq(annotations.id, validation.data.annotationId),
+          eq(projects.workspaceId, membership.workspaceId),
+        ),
+      )
+      .limit(1);
+
+    if (!annotation) {
+      return {
+        success: false,
+        error: "Annotation not found.",
+      };
+    }
+
+    await db
+      .update(annotations)
+      .set({
+        status: validation.data.status,
+        updatedAt: new Date(),
+      })
+      .where(eq(annotations.id, annotation.id));
+
+    revalidatePath(`/projects/${annotation.projectId}`);
+
+    return { success: true };
+  } catch (error) {
+    console.error("Error updating annotation status:", error);
+
+    return {
+      success: false,
+      error: "Failed to update annotation.",
     };
   }
 }

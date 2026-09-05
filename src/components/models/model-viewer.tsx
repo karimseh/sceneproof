@@ -9,12 +9,17 @@ import {
   getModelStatistics,
   type ModelStatistics,
 } from "@/lib/three/model-statistics";
-import type { ModelAnnotation } from "@/types/annotations";
+import { CreateAnnotationForm } from "@/components/annotations/create-annotation-form";
+import type { AnnotationDraft, ModelAnnotation } from "@/types/annotations";
 
 type ModelViewerProps = {
+  modelVersionId: string;
   modelUrl: string;
   modelName: string;
   annotations: readonly ModelAnnotation[];
+  canAnnotate: boolean;
+  selectedAnnotationId: string | null;
+  onAnnotationSelect: (annotationId: string | null) => void;
 };
 
 function frameModel(
@@ -146,13 +151,15 @@ function createAnnotationPins(
   const geometry = new THREE.SphereGeometry(largestDimension * 0.012, 16, 16);
 
   for (const [index, annotation] of annotations.entries()) {
+    const annotationColor =
+      annotation.status === "resolved" ? 0x34d399 : 0xfacc15;
+
     const material = new THREE.MeshBasicMaterial({
-      color: annotation.status === "resolved" ? 0x34d399 : 0xfacc15,
+      color: annotationColor,
       depthTest: false,
       depthWrite: false,
       toneMapped: false,
     });
-
     const pin = new THREE.Mesh(geometry, material);
 
     pin.name = `Annotation ${index + 1}`;
@@ -165,13 +172,41 @@ function createAnnotationPins(
     pin.renderOrder = 100;
     pin.userData.isAnnotationPin = true;
     pin.userData.annotationId = annotation.id;
+    pin.userData.annotationColor = annotationColor;
 
     group.add(pin);
   }
 
   return group;
 }
+function updateAnnotationPinSelection(
+  group: THREE.Group | null,
+  selectedAnnotationId: string | null,
+) {
+  if (!group) {
+    return;
+  }
 
+  group.traverse((object) => {
+    if (
+      !(object instanceof THREE.Mesh) ||
+      object.userData.isAnnotationPin !== true ||
+      !(object.material instanceof THREE.MeshBasicMaterial)
+    ) {
+      return;
+    }
+
+    const isSelected = object.userData.annotationId === selectedAnnotationId;
+
+    const normalColor =
+      typeof object.userData.annotationColor === "number"
+        ? object.userData.annotationColor
+        : 0xfacc15;
+
+    object.scale.setScalar(isSelected ? 1.75 : 1);
+    object.material.color.setHex(isSelected ? 0xffffff : normalColor);
+  });
+}
 function disposeModel(model: THREE.Object3D) {
   const geometries = new Set<THREE.BufferGeometry>();
   const materials = new Set<THREE.Material>();
@@ -211,9 +246,13 @@ function disposeModel(model: THREE.Object3D) {
 }
 
 export function ModelViewer({
+  modelVersionId,
   modelUrl,
   modelName,
   annotations,
+  canAnnotate,
+  selectedAnnotationId,
+  onAnnotationSelect,
 }: ModelViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -230,7 +269,26 @@ export function ModelViewer({
 
   const [isStatisticsVisible, setIsStatisticsVisible] = useState(false);
   const [selectedMeshName, setSelectedMeshName] = useState<string | null>(null);
+  const clearSelectionRef = useRef<(() => void) | null>(null);
 
+  const [annotationDraft, setAnnotationDraft] =
+    useState<AnnotationDraft | null>(null);
+  const annotationPinsRef = useRef<THREE.Group | null>(null);
+  const selectedAnnotationIdRef = useRef(selectedAnnotationId);
+  const onAnnotationSelectRef = useRef(onAnnotationSelect);
+
+  useEffect(() => {
+    selectedAnnotationIdRef.current = selectedAnnotationId;
+
+    updateAnnotationPinSelection(
+      annotationPinsRef.current,
+      selectedAnnotationId,
+    );
+  }, [selectedAnnotationId]);
+
+  useEffect(() => {
+    onAnnotationSelectRef.current = onAnnotationSelect;
+  }, [onAnnotationSelect]);
   useEffect(() => {
     function handleFullscreenChange() {
       setIsFullscreen(document.fullscreenElement === containerRef.current);
@@ -249,6 +307,9 @@ export function ModelViewer({
     let gridHelper: THREE.GridHelper | null = null;
     let wireframeEnabled = false;
     let selectionHelper: THREE.BoxHelper | null = null;
+    let getGltfNodeIndex: ((object: THREE.Object3D) => number | null) | null =
+      null;
+
     if (!container || !canvas) {
       return;
     }
@@ -320,7 +381,7 @@ export function ModelViewer({
       y: number;
     } | null = null;
 
-    function clearSelection() {
+    function clearModelSelection() {
       if (selectionHelper) {
         scene.remove(selectionHelper);
         selectionHelper.dispose();
@@ -328,7 +389,15 @@ export function ModelViewer({
       }
 
       setSelectedMeshName(null);
+      setAnnotationDraft(null);
     }
+
+    function clearSelection() {
+      clearModelSelection();
+      onAnnotationSelectRef.current(null);
+    }
+
+    clearSelectionRef.current = clearSelection;
 
     function selectObject(object: THREE.Object3D) {
       if (selectionHelper) {
@@ -392,19 +461,60 @@ export function ModelViewer({
 
       raycaster.setFromCamera(pointer, camera);
 
-      const intersection = raycaster
-        .intersectObject(loadedModel, true)
-        .find(
-          (result) =>
-            result.object instanceof THREE.Mesh &&
-            result.object.userData.isAnnotationPin !== true,
-        );
+      const intersections = raycaster.intersectObject(loadedModel, true);
+
+      const pinIntersection = intersections.find(
+        (result) =>
+          result.object instanceof THREE.Mesh &&
+          result.object.userData.isAnnotationPin === true,
+      );
+
+      if (pinIntersection) {
+        const annotationId = pinIntersection.object.userData.annotationId;
+
+        if (typeof annotationId === "string") {
+          clearModelSelection();
+
+          const nextAnnotationId =
+            selectedAnnotationIdRef.current === annotationId
+              ? null
+              : annotationId;
+
+          onAnnotationSelectRef.current(nextAnnotationId);
+          return;
+        }
+      }
+
+      const intersection = intersections.find(
+        (result) =>
+          result.object instanceof THREE.Mesh &&
+          result.object.userData.isAnnotationPin !== true,
+      );
+
       if (!intersection || !(intersection.object instanceof THREE.Mesh)) {
         clearSelection();
         return;
       }
 
+      onAnnotationSelectRef.current(null);
       selectObject(intersection.object);
+      if (canAnnotate) {
+        loadedModel.updateWorldMatrix(true, false);
+
+        const modelPosition = loadedModel.worldToLocal(
+          intersection.point.clone(),
+        );
+
+        setAnnotationDraft({
+          meshName: getObjectDisplayName(intersection.object).slice(0, 255),
+          gltfNodeIndex: getGltfNodeIndex?.(intersection.object) ?? null,
+          position: {
+            x: modelPosition.x,
+            y: modelPosition.y,
+            z: modelPosition.z,
+          },
+        });
+      }
     }
 
     function handlePointerCancel() {
@@ -425,6 +535,25 @@ export function ModelViewer({
         }
 
         loadedModel = gltf.scene;
+        getGltfNodeIndex = (object) => {
+          let current: THREE.Object3D | null = object;
+
+          while (current) {
+            const nodeIndex = gltf.parser.associations.get(current)?.nodes;
+
+            if (nodeIndex !== undefined) {
+              return nodeIndex;
+            }
+
+            if (current === loadedModel) {
+              break;
+            }
+
+            current = current.parent;
+          }
+
+          return null;
+        };
         setStatistics(getModelStatistics(loadedModel, gltf.animations.length));
         scene.add(loadedModel);
         toggleWireframeRef.current = () => {
@@ -442,8 +571,14 @@ export function ModelViewer({
         if (modelBounds) {
           const grid = createModelGrid(modelBounds);
           const annotationPins = createAnnotationPins(annotations, modelBounds);
-
           if (annotationPins) {
+            annotationPinsRef.current = annotationPins;
+
+            updateAnnotationPinSelection(
+              annotationPins,
+              selectedAnnotationIdRef.current,
+            );
+
             loadedModel.add(annotationPins);
           }
           if (grid) {
@@ -496,7 +631,8 @@ export function ModelViewer({
       resetCameraRef.current = null;
       toggleGridRef.current = null;
       toggleWireframeRef.current = null;
-      renderer.setAnimationLoop(null);
+      clearSelectionRef.current = null;
+      annotationPinsRef.current = null;
       resizeObserver.disconnect();
       controls.dispose();
       viewerCanvas.removeEventListener("pointerdown", handlePointerDown);
@@ -523,7 +659,7 @@ export function ModelViewer({
       }
       renderer.dispose();
     };
-  }, [annotations, modelUrl]);
+  }, [annotations, canAnnotate, modelUrl]);
 
   async function toggleFullscreen() {
     const container = containerRef.current;
@@ -711,7 +847,17 @@ export function ModelViewer({
           </button>
         </div>
       )}
-      {status === "ready" && selectedMeshName && (
+      {status === "ready" && annotationDraft && (
+        <div className="absolute bottom-3 right-3 z-20 max-w-[calc(100%-1.5rem)]">
+          <CreateAnnotationForm
+            modelVersionId={modelVersionId}
+            draft={annotationDraft}
+            onCancel={() => clearSelectionRef.current?.()}
+            onCreated={() => clearSelectionRef.current?.()}
+          />
+        </div>
+      )}
+      {status === "ready" && selectedMeshName && !annotationDraft && (
         <div className="absolute bottom-3 right-3 z-10 max-w-60 rounded-xl border border-yellow-400/30 bg-black/70 px-4 py-3 text-sm text-white shadow-xl backdrop-blur">
           <p className="text-xs font-medium uppercase tracking-wide text-yellow-400">
             Selected mesh

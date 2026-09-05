@@ -4,14 +4,20 @@ import { notFound } from "next/navigation";
 
 import { getProjectForCurrentWorkspace } from "@/data/projects";
 import { getCurrentWorkspaceMembership } from "@/data/workspaces";
-import { ModelUpload } from "@/components/models/model-upload";
-import { ModelViewer } from "@/components/models/model-viewer";
-import { getLatestReadyModelForCurrentWorkspace } from "@/data/models";
+import { ProjectReview } from "@/components/reviews/project-review";
+import {
+  getReadyModelForCurrentWorkspace,
+  getReadyModelVersionsForCurrentWorkspace,
+} from "@/data/models";
 import { getAnnotationsForModelVersion } from "@/data/annotations";
+import { ModelVersionSelect } from "@/components/models/model-version-select";
 
 type ProjectPageProps = {
   params: Promise<{
     projectId: string;
+  }>;
+  searchParams: Promise<{
+    version?: string | string[];
   }>;
 };
 
@@ -26,19 +32,32 @@ export async function generateMetadata({
   };
 }
 
-export default async function ProjectPage({ params }: ProjectPageProps) {
-  const { projectId } = await params;
-  const [project, membership, latestModel] = await Promise.all([
+export default async function ProjectPage({
+  params,
+  searchParams,
+}: ProjectPageProps) {
+  const [{ projectId }, query] = await Promise.all([params, searchParams]);
+  const requestedVersionId = query.version;
+  if (Array.isArray(requestedVersionId)) {
+    notFound();
+  }
+
+  const [project, membership, selectedModel, versions] = await Promise.all([
     getProjectForCurrentWorkspace(projectId),
     getCurrentWorkspaceMembership(),
-    getLatestReadyModelForCurrentWorkspace(projectId),
+    getReadyModelForCurrentWorkspace(projectId, requestedVersionId),
+    getReadyModelVersionsForCurrentWorkspace(projectId),
   ]);
 
   if (!project) {
     notFound();
   }
-  const modelAnnotations = latestModel
-    ? await getAnnotationsForModelVersion(latestModel.id)
+  if (requestedVersionId !== undefined && !selectedModel) {
+    notFound();
+  }
+
+  const modelAnnotations = selectedModel
+    ? await getAnnotationsForModelVersion(selectedModel.id)
     : [];
 
   return (
@@ -63,57 +82,23 @@ export default async function ProjectPage({ params }: ProjectPageProps) {
           {project.description || "No project description."}
         </p>
       </header>
-
-      <div className="mt-10 grid gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
-        <section className="aspect-video overflow-hidden rounded-2xl border border-white/10 bg-black">
-          {latestModel ? (
-            <ModelViewer
-              key={latestModel.id}
-              modelUrl={latestModel.downloadUrl}
-              modelName={latestModel.originalFilename}
-              annotations={modelAnnotations}
-            />
-          ) : (
-            <div className="flex h-full items-center justify-center p-8 text-center">
-              <div>
-                <p className="font-medium">No model uploaded</p>
-
-                <p className="mt-2 text-sm text-zinc-500">
-                  Upload a GLB model to start reviewing it.
-                </p>
-              </div>
-            </div>
-          )}
-        </section>
-
-        <aside className="rounded-2xl border border-white/10 bg-zinc-900 p-5">
-          <h2 className="font-medium">Review activity</h2>
-
-          <p className="mt-3 text-sm leading-6 text-zinc-400">
-            Comments, annotations, and approval history will appear here.
-          </p>
-
-          {latestModel && (
-            <div className="mt-6 rounded-xl border border-white/10 bg-black/20 p-4">
-              <p className="text-xs font-medium uppercase tracking-wide text-zinc-500">
-                Current model
-              </p>
-
-              <p className="mt-2 truncate text-sm font-medium">
-                {latestModel.originalFilename}
-              </p>
-
-              <p className="mt-1 text-xs text-zinc-500">
-                Version {latestModel.version}
-              </p>
-            </div>
-          )}
-
-          {membership?.role !== "viewer" && (
-            <ModelUpload projectId={project.id} />
-          )}
-        </aside>
-      </div>
+      <ModelVersionSelect versions={versions} />
+      <ProjectReview
+        key={selectedModel?.id ?? project.id}
+        projectId={project.id}
+        model={
+          selectedModel
+            ? {
+                id: selectedModel.id,
+                downloadUrl: selectedModel.downloadUrl,
+                originalFilename: selectedModel.originalFilename,
+                version: selectedModel.version,
+              }
+            : null
+        }
+        annotations={modelAnnotations}
+        canAnnotate={Boolean(membership && membership.role !== "viewer")}
+      />
     </>
   );
 }

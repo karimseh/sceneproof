@@ -10,12 +10,18 @@ import { GetObjectCommand } from "@aws-sdk/client-s3";
 
 const DOWNLOAD_URL_LIFETIME_SECONDS = 15 * 60; // 15 minutes
 
-export async function getLatestReadyModelForCurrentWorkspace(
+export async function getReadyModelForCurrentWorkspace(
   projectId: string,
+  modelVersionId?: string,
 ) {
-  const validProjectId = z.uuid().safeParse(projectId);
+  const validation = z
+    .object({
+      projectId: z.uuid(),
+      modelVersionId: z.uuid().optional(),
+    })
+    .safeParse({ projectId, modelVersionId });
 
-  if (!validProjectId.success) {
+  if (!validation.success) {
     return null;
   }
 
@@ -37,9 +43,12 @@ export async function getLatestReadyModelForCurrentWorkspace(
     .innerJoin(projects, eq(modelVersions.projectId, projects.id))
     .where(
       and(
-        eq(modelVersions.projectId, validProjectId.data),
+        eq(modelVersions.projectId, validation.data.projectId),
         eq(projects.workspaceId, membership.workspaceId),
         eq(modelVersions.status, "ready"),
+        validation.data.modelVersionId !== undefined
+          ? eq(modelVersions.id, validation.data.modelVersionId)
+          : undefined,
       ),
     )
     .orderBy(desc(modelVersions.version))
@@ -65,4 +74,48 @@ export async function getLatestReadyModelForCurrentWorkspace(
     fileSizeBytes: modelVersion.fileSizeBytes,
     downloadUrl,
   };
+}
+
+export async function getReadyModelVersionsForCurrentWorkspace(
+  projectId: string,
+) {
+  const validProjectId = z.uuid().safeParse(projectId);
+  if (!validProjectId.success) {
+    return [];
+  }
+  const membership = await getCurrentWorkspaceMembership();
+
+  if (!membership) {
+    return [];
+  }
+
+  const versions = await db
+    .select({
+      id: modelVersions.id,
+      version: modelVersions.version,
+      originalFilename: modelVersions.originalFilename,
+      fileSizeBytes: modelVersions.fileSizeBytes,
+      createdAt: modelVersions.createdAt,
+    })
+    .from(modelVersions)
+    .innerJoin(projects, eq(modelVersions.projectId, projects.id))
+    .where(
+      and(
+        eq(modelVersions.projectId, validProjectId.data),
+        eq(projects.workspaceId, membership.workspaceId),
+        eq(modelVersions.status, "ready"),
+      ),
+    )
+    .orderBy(desc(modelVersions.version));
+
+  return versions.map((version) => ({
+    ...version,
+    createdAt: version.createdAt.toISOString(),
+  }));
+}
+
+export async function getLatestReadyModelForCurrentWorkspace(
+  projectId: string,
+) {
+  return getReadyModelForCurrentWorkspace(projectId);
 }

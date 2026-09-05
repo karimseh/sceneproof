@@ -18,3 +18,14 @@ export type ModelAnnotation = {
     image: string | null;
   } | null;
 };
+
+export type AnnotationDraft = {
+  meshName: string | null;
+  gltfNodeIndex: number | null;
+
+  position: {
+    x: number;
+    y: number;
+    z: number;
+  };
+};
