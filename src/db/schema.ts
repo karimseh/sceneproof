@@ -28,6 +28,11 @@ export const workspaceRole = pgEnum("workspace_role", [
   "viewer",
 ]);
 
+export const workspaceInvitationRole = pgEnum("workspace_invitation_role", [
+  "member",
+  "viewer",
+]);
+
 export const modelVersionStatus = pgEnum("model_version_status", [
   "pending_upload",
   "processing",
@@ -79,6 +84,44 @@ export const workspaceMembers = pgTable(
       columns: [table.workspaceId, table.userId],
     }),
     index("workspace_members_user_id_idx").on(table.userId),
+  ],
+);
+
+export const workspaceInvitations = pgTable(
+  "workspace_invitations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    email: text("email").notNull(),
+    role: workspaceInvitationRole("role").default("member").notNull(),
+    tokenHash: text("token_hash").notNull(),
+    invitedByUserId: text("invited_by_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    acceptedByUserId: text("accepted_by_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    expiresAt: timestamp("expires_at", {
+      withTimezone: true,
+    }).notNull(),
+    acceptedAt: timestamp("accepted_at", {
+      withTimezone: true,
+    }),
+    revokedAt: timestamp("revoked_at", {
+      withTimezone: true,
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("workspace_invitations_token_hash_unique").on(table.tokenHash),
+    index("workspace_invitations_workspace_email_idx").on(
+      table.workspaceId,
+      table.email,
+    ),
   ],
 );
 
@@ -247,6 +290,9 @@ export const workspaceMembersRelations = relations(
 
 export type Workspace = typeof workspaces.$inferSelect;
 export type NewWorkspace = typeof workspaces.$inferInsert;
+
+export type WorkspaceInvitation = typeof workspaceInvitations.$inferSelect;
+export type NewWorkspaceInvitation = typeof workspaceInvitations.$inferInsert;
 
 export type Project = typeof projects.$inferSelect;
 export type NewProject = typeof projects.$inferInsert;

@@ -1,0 +1,104 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+
+import { getInvitationPreview } from "@/data/invitations";
+
+export const metadata: Metadata = {
+  title: "Workspace invitation",
+  robots: {
+    index: false,
+    follow: false,
+  },
+  referrer: "no-referrer",
+};
+
+type InvitePageProps = {
+  searchParams: Promise<{
+    token?: string | string[];
+  }>;
+};
+
+export default async function InvitePage({ searchParams }: InvitePageProps) {
+  const { token } = await searchParams;
+  const preview = await getInvitationPreview(token);
+
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-zinc-950 px-6 py-12 text-zinc-50">
+      <section className="w-full max-w-md rounded-2xl border border-white/10 bg-zinc-900 p-6 sm:p-8">
+        <p className="text-sm font-medium text-violet-400">SceneProof</p>
+
+        <h1 className="mt-3 text-2xl font-semibold">Workspace invitation</h1>
+
+        {preview.status === "invalid" && (
+          <p className="mt-4 text-sm text-zinc-400">
+            This invitation is unavailable for this account. It may be invalid,
+            expired, revoked, already accepted, or addressed to another email.
+          </p>
+        )}
+
+        {preview.status === "sign_in" && (
+          <div className="mt-4 space-y-4">
+            <p className="text-sm text-zinc-400">
+              Sign in or create an account using the email address that received
+              this invitation.
+            </p>
+
+            <div className="flex flex-wrap gap-4">
+              <Link
+                href="/sign-in"
+                prefetch={false}
+                className="text-sm text-violet-400 hover:text-violet-300"
+              >
+                Sign in
+              </Link>
+
+              <Link
+                href="/sign-up"
+                prefetch={false}
+                className="text-sm text-violet-400 hover:text-violet-300"
+              >
+                Create account
+              </Link>
+            </div>
+
+            <p className="text-xs text-zinc-500">
+              After signing in, reopen your invitation link.
+            </p>
+          </div>
+        )}
+
+        {preview.status === "verify_email" && (
+          <p className="mt-4 text-sm text-amber-300">
+            This invitation matches your account. Verify your email address
+            before joining the workspace.
+          </p>
+        )}
+
+        {preview.status === "ready" && (
+          <div className="mt-4 space-y-4">
+            <p className="text-sm text-zinc-300">
+              You have been invited to join{" "}
+              <strong>{preview.invitation.workspaceName}</strong>.
+            </p>
+
+            <p className="text-sm text-zinc-400">
+              Role:{" "}
+              <span className="capitalize">{preview.invitation.role}</span>
+            </p>
+
+            <p className="text-xs text-zinc-500">
+              Expires:{" "}
+              <time dateTime={preview.invitation.expiresAt.toISOString()}>
+                {preview.invitation.expiresAt.toUTCString()}
+              </time>
+            </p>
+
+            <p className="text-sm text-zinc-400">
+              Invitation preview only. Joining is not available yet.
+            </p>
+          </div>
+        )}
+      </section>
+    </main>
+  );
+}
