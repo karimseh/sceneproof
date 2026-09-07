@@ -17,6 +17,10 @@ const serverEnvironmentSchema = z.object({
   STORAGE_ACCESS_KEY_ID: z.string().min(1),
   STORAGE_SECRET_ACCESS_KEY: z.string().min(1),
   STORAGE_BUCKET: z.string().min(3),
+  SMTP_URL: z
+    .string()
+    .regex(/^smtps?:\/\//, "SMTP_URL must be a valid SMTP connection string"),
+  EMAIL_FROM: z.email(),
 });
 
 export const env = serverEnvironmentSchema.parse({
@@ -29,4 +33,6 @@ export const env = serverEnvironmentSchema.parse({
   STORAGE_ACCESS_KEY_ID: process.env.STORAGE_ACCESS_KEY_ID,
   STORAGE_SECRET_ACCESS_KEY: process.env.STORAGE_SECRET_ACCESS_KEY,
   STORAGE_BUCKET: process.env.STORAGE_BUCKET,
+  SMTP_URL: process.env.SMTP_URL,
+  EMAIL_FROM: process.env.EMAIL_FROM,
 });
