@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { getInvitationPreview } from "@/data/invitations";
+import { AcceptInvitationForm } from "@/components/workspaces/accept-invitation-form";
 
 export const metadata: Metadata = {
   title: "Workspace invitation",
@@ -93,9 +94,9 @@ export default async function InvitePage({ searchParams }: InvitePageProps) {
               </time>
             </p>
 
-            <p className="text-sm text-zinc-400">
-              Invitation preview only. Joining is not available yet.
-            </p>
+            {typeof token === "string" && (
+              <AcceptInvitationForm key={token} token={token} />
+            )}
           </div>
         )}
       </section>
