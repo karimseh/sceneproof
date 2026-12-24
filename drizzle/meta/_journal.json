@@ -43,6 +43,13 @@
       "when": 1788702389331,
       "tag": "0005_same_pete_wisdom",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798152739723,
+      "tag": "0006_hesitant_morph",
+      "breakpoints": true
     }
   ]
 }

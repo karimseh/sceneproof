@@ -1,16 +1,18 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 
-import { getProjectForCurrentWorkspace } from "@/data/projects";
-import { getCurrentWorkspaceMembership } from "@/data/workspaces";
+import { ModelVersionSelect } from "@/components/models/model-version-select";
+import { ProjectActionsMenu } from "@/components/projects/project-actions-menu";
+import { ProjectStatusControls } from "@/components/projects/project-status-controls";
 import { ProjectReview } from "@/components/reviews/project-review";
+import { getAnnotationsForModelVersion } from "@/data/annotations";
 import {
   getReadyModelForCurrentWorkspace,
   getReadyModelVersionsForCurrentWorkspace,
 } from "@/data/models";
-import { getAnnotationsForModelVersion } from "@/data/annotations";
-import { ModelVersionSelect } from "@/components/models/model-version-select";
+import { getProjectForCurrentWorkspace } from "@/data/projects";
+import { getCurrentWorkspaceMembership } from "@/data/workspaces";
 
 type ProjectPageProps = {
   params: Promise<{
@@ -49,6 +51,10 @@ export default async function ProjectPage({
     getReadyModelVersionsForCurrentWorkspace(projectId),
   ]);
 
+  if (!membership) {
+    redirect("/onboarding");
+  }
+
   if (!project) {
     notFound();
   }
@@ -69,18 +75,30 @@ export default async function ProjectPage({
         ← Back to projects
       </Link>
 
-      <header className="mt-6">
-        <div className="flex flex-wrap items-center gap-3">
+      <header className="mt-6 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div className="min-w-0">
           <h1 className="text-3xl font-semibold">{project.name}</h1>
 
-          <span className="rounded-full bg-white/5 px-2.5 py-1 text-xs capitalize text-zinc-400">
-            {project.status.replace("_", " ")}
-          </span>
+          <div className="mt-3">
+            <ProjectStatusControls
+              projectId={project.id}
+              status={project.status}
+              role={membership.role}
+            />
+          </div>
+
+          <p className="mt-3 max-w-2xl text-sm leading-6 text-zinc-400">
+            {project.description || "No project description."}
+          </p>
         </div>
 
-        <p className="mt-3 max-w-2xl text-sm leading-6 text-zinc-400">
-          {project.description || "No project description."}
-        </p>
+        <ProjectActionsMenu
+          key={`${project.id}-${project.updatedAt.toISOString()}`}
+          projectId={project.id}
+          projectName={project.name}
+          projectDescription={project.description}
+          role={membership.role}
+        />
       </header>
       <ModelVersionSelect versions={versions} />
       <ProjectReview
@@ -97,7 +115,8 @@ export default async function ProjectPage({
             : null
         }
         annotations={modelAnnotations}
-        canAnnotate={Boolean(membership && membership.role !== "viewer")}
+        currentUserId={membership.userId}
+        role={membership.role}
       />
     </>
   );

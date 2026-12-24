@@ -57,7 +57,9 @@ export default async function DashboardPage() {
                   <h2 className="font-medium">{project.name}</h2>
 
                   <span className="rounded-full bg-white/5 px-2 py-1 text-xs capitalize text-zinc-400">
-                    {project.status.replace("_", " ")}
+                    {project.status === "rejected"
+                      ? "Changes requested"
+                      : project.status.replace("_", " ")}
                   </span>
                 </div>
 

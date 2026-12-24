@@ -234,6 +234,40 @@ export const annotations = pgTable(
   ],
 );
 
+export const annotationComments = pgTable(
+  "annotation_comments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+
+    annotationId: uuid("annotation_id")
+      .notNull()
+      .references(() => annotations.id, {
+        onDelete: "cascade",
+      }),
+
+    authorUserId: text("author_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+
+    body: text("body").notNull(),
+
+    createdAt: timestamp("created_at", {
+      withTimezone: true,
+    })
+      .defaultNow()
+      .notNull(),
+
+    updatedAt: timestamp("updated_at", {
+      withTimezone: true,
+    })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index("annotation_comments_annotation_id_idx").on(table.annotationId),
+  ],
+);
+
 export const workspacesRelations = relations(workspaces, ({ many }) => ({
   projects: many(projects),
   members: many(workspaceMembers),
@@ -262,7 +296,7 @@ export const modelVersionsRelations = relations(
   }),
 );
 
-export const annotationsRelations = relations(annotations, ({ one }) => ({
+export const annotationsRelations = relations(annotations, ({ one, many }) => ({
   modelVersion: one(modelVersions, {
     fields: [annotations.modelVersionId],
     references: [modelVersions.id],
@@ -272,7 +306,24 @@ export const annotationsRelations = relations(annotations, ({ one }) => ({
     fields: [annotations.authorUserId],
     references: [user.id],
   }),
+
+  comments: many(annotationComments),
 }));
+
+export const annotationCommentsRelations = relations(
+  annotationComments,
+  ({ one }) => ({
+    annotation: one(annotations, {
+      fields: [annotationComments.annotationId],
+      references: [annotations.id],
+    }),
+
+    author: one(user, {
+      fields: [annotationComments.authorUserId],
+      references: [user.id],
+    }),
+  }),
+);
 
 export const workspaceMembersRelations = relations(
   workspaceMembers,
@@ -302,6 +353,9 @@ export type NewModelVersion = typeof modelVersions.$inferInsert;
 
 export type Annotation = typeof annotations.$inferSelect;
 export type NewAnnotation = typeof annotations.$inferInsert;
+
+export type AnnotationComment = typeof annotationComments.$inferSelect;
+export type NewAnnotationComment = typeof annotationComments.$inferInsert;
 
 export type WorkspaceMember = typeof workspaceMembers.$inferSelect;
 export type NewWorkspaceMember = typeof workspaceMembers.$inferInsert;
