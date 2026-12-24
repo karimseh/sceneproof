@@ -1,6 +1,5 @@
 "use server";
 
-import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
@@ -9,6 +8,7 @@ import { db } from "@/db";
 import { workspaceMembers, workspaces } from "@/db/schema";
 import { getCurrentWorkspaceMembership } from "@/data/workspaces";
 import { requireSession } from "@/lib/auth-session";
+import { createWorkspaceSlug } from "@/lib/workspace-slug";
 
 const createWorkspaceSchema = z.object({
   name: z
@@ -24,18 +24,6 @@ export type CreateWorkspaceState = {
   };
   message?: string;
 };
-
-function createSlug(name: string) {
-  const base = name
-    .toLowerCase()
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48);
-
-  return `${base || "workspace"}-${randomUUID().slice(0, 8)}`;
-}
 
 export async function createWorkspace(
   _previousState: CreateWorkspaceState,
@@ -63,7 +51,7 @@ export async function createWorkspace(
         .insert(workspaces)
         .values({
           name: result.data.name,
-          slug: createSlug(result.data.name),
+          slug: createWorkspaceSlug(result.data.name),
         })
         .returning({
           id: workspaces.id,

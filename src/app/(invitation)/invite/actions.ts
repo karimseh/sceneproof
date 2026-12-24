@@ -28,7 +28,7 @@ export async function acceptWorkspaceInvitation(
     .safeParse(formData.get("token"));
 
   if (!validation.success) {
-    return { error: "The invitation link is  invalid" };
+    return { error: "The invitation link is invalid." };
   }
 
   const tokenHash = hashInvitationToken(validation.data);

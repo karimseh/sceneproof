@@ -76,10 +76,30 @@ export function InviteMemberForm({ workspaceId }: InviteMemberFormProps) {
       </form>
 
       {!isPending && state.invitationUrl && (
-        <section className="min-w-0 space-y-3 rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4">
-          <p role="status" className="text-sm font-medium text-emerald-300">
-            Invitation created. No email has been sent.
+        <section
+          className={`min-w-0 space-y-3 rounded-xl border p-4 ${
+            state.emailSent
+              ? "border-emerald-500/20 bg-emerald-500/5"
+              : "border-amber-500/20 bg-amber-500/5"
+          }`}
+        >
+          <p
+            role="status"
+            className={`text-sm font-medium ${
+              state.emailSent ? "text-emerald-300" : "text-amber-300"
+            }`}
+          >
+            {state.emailSent
+              ? "Invitation email sent."
+              : "Invitation created, but we couldn't send the email. Share the link below manually."}
           </p>
+
+          {state.replacedExisting && (
+            <p className="text-xs text-zinc-400">
+              A previous pending invitation for this email was revoked and
+              replaced.
+            </p>
+          )}
 
           <div>
             <label htmlFor="invitation-link" className="text-sm">
@@ -98,7 +118,8 @@ export function InviteMemberForm({ workspaceId }: InviteMemberFormProps) {
           </div>
 
           <p id="invitation-link-help" className="text-xs text-zinc-400">
-            Select and copy this link. Treat it as a secret.
+            Select and copy this link if you want to share it directly. Treat it
+            as a secret.
           </p>
 
           {state.expiresAt && (

@@ -17,7 +17,7 @@ export async function sendEmail({
 }: EmailMessage): Promise<void> {
   await transporter.sendMail({
     from: {
-      name: "Sceneproof",
+      name: "SceneProof",
       address: env.EMAIL_FROM,
     },
     to,

@@ -14,7 +14,7 @@ const invitationTokensSchema = z
 type InvitationPreview =
   | { status: "invalid" }
   | { status: "sign_in" }
-  | { status: "verify_email" }
+  | { status: "verify_email"; email: string }
   | {
       status: "ready";
       invitation: {
@@ -65,7 +65,7 @@ export async function getInvitationPreview(
   }
 
   if (!session.user.emailVerified) {
-    return { status: "verify_email" };
+    return { status: "verify_email", email: session.user.email };
   }
 
   return {

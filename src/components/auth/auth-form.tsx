@@ -8,14 +8,21 @@ import { authClient } from "@/lib/auth-client";
 
 type AuthFormProps = {
   mode: "sign-in" | "sign-up";
+  nextPath?: string;
 };
 
-export function AuthForm({ mode }: AuthFormProps) {
+export function AuthForm({ mode, nextPath = "/dashboard" }: AuthFormProps) {
   const router = useRouter();
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isPending, setIsPending] = useState(false);
 
   const isSignUp = mode === "sign-up";
+  const alternateHref =
+    nextPath !== "/dashboard"
+      ? `${isSignUp ? "/sign-in" : "/sign-up"}?next=${encodeURIComponent(nextPath)}`
+      : isSignUp
+        ? "/sign-in"
+        : "/sign-up";
 
   async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -34,6 +41,7 @@ export function AuthForm({ mode }: AuthFormProps) {
             name,
             email,
             password,
+            callbackURL: nextPath,
           })
         : await authClient.signIn.email({
             email,
@@ -49,7 +57,7 @@ export function AuthForm({ mode }: AuthFormProps) {
         );
         return;
       }
-      router.replace("/dashboard");
+      router.replace(nextPath);
       router.refresh();
     } catch {
       setErrorMessage("An unexpected error occurred. Please try again.");
@@ -105,9 +113,20 @@ export function AuthForm({ mode }: AuthFormProps) {
         </div>
 
         <div>
-          <label htmlFor="password" className="text-sm font-medium">
-            Password
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="password" className="text-sm font-medium">
+              Password
+            </label>
+
+            {!isSignUp && (
+              <Link
+                href="/forgot-password"
+                className="text-xs text-violet-400 hover:text-violet-300"
+              >
+                Forgot password?
+              </Link>
+            )}
+          </div>
 
           <input
             id="password"
@@ -143,7 +162,7 @@ export function AuthForm({ mode }: AuthFormProps) {
       <p className="mt-6 text-center text-sm text-zinc-400">
         {isSignUp ? "Already have an account?" : "Need an account?"}{" "}
         <Link
-          href={isSignUp ? "/sign-in" : "/sign-up"}
+          href={alternateHref}
           className="text-violet-400 hover:text-violet-300"
         >
           {isSignUp ? "Sign in" : "Create one"}

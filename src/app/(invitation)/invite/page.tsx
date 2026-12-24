@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
+import { ResendVerificationButton } from "@/components/auth/resend-verification-button";
 import { getInvitationPreview } from "@/data/invitations";
 import { AcceptInvitationForm } from "@/components/workspaces/accept-invitation-form";
 
@@ -22,6 +23,11 @@ type InvitePageProps = {
 export default async function InvitePage({ searchParams }: InvitePageProps) {
   const { token } = await searchParams;
   const preview = await getInvitationPreview(token);
+  const invitePath =
+    typeof token === "string"
+      ? `/invite?token=${encodeURIComponent(token)}`
+      : null;
+  const nextQuery = invitePath ? `?next=${encodeURIComponent(invitePath)}` : "";
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-zinc-950 px-6 py-12 text-zinc-50">
@@ -46,7 +52,7 @@ export default async function InvitePage({ searchParams }: InvitePageProps) {
 
             <div className="flex flex-wrap gap-4">
               <Link
-                href="/sign-in"
+                href={`/sign-in${nextQuery}`}
                 prefetch={false}
                 className="text-sm text-violet-400 hover:text-violet-300"
               >
@@ -54,7 +60,7 @@ export default async function InvitePage({ searchParams }: InvitePageProps) {
               </Link>
 
               <Link
-                href="/sign-up"
+                href={`/sign-up${nextQuery}`}
                 prefetch={false}
                 className="text-sm text-violet-400 hover:text-violet-300"
               >
@@ -63,16 +69,23 @@ export default async function InvitePage({ searchParams }: InvitePageProps) {
             </div>
 
             <p className="text-xs text-zinc-500">
-              After signing in, reopen your invitation link.
+              You’ll return straight to this invitation once you sign in.
             </p>
           </div>
         )}
 
         {preview.status === "verify_email" && (
-          <p className="mt-4 text-sm text-amber-300">
-            This invitation matches your account. Verify your email address
-            before joining the workspace.
-          </p>
+          <div className="mt-4 space-y-4">
+            <p className="text-sm text-amber-300">
+              This invitation matches your account. Verify your email address
+              before joining the workspace.
+            </p>
+
+            <ResendVerificationButton
+              email={preview.email}
+              callbackURL={invitePath ?? "/dashboard"}
+            />
+          </div>
         )}
 
         {preview.status === "ready" && (
