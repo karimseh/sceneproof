@@ -119,3 +119,47 @@ export async function getLatestReadyModelForCurrentWorkspace(
 ) {
   return getReadyModelForCurrentWorkspace(projectId);
 }
+
+export async function getReadyModelDownloadUrlForCurrentWorkspace(
+  modelVersionId: string,
+): Promise<string | null> {
+  const validId = z.uuid().safeParse(modelVersionId);
+
+  if (!validId.success) {
+    return null;
+  }
+
+  const membership = await getCurrentWorkspaceMembership();
+
+  if (!membership) {
+    return null;
+  }
+
+  const [modelVersion] = await db
+    .select({
+      storageKey: modelVersions.storageKey,
+    })
+    .from(modelVersions)
+    .innerJoin(projects, eq(modelVersions.projectId, projects.id))
+    .where(
+      and(
+        eq(modelVersions.id, validId.data),
+        eq(projects.workspaceId, membership.workspaceId),
+        eq(modelVersions.status, "ready"),
+      ),
+    )
+    .limit(1);
+
+  if (!modelVersion) {
+    return null;
+  }
+
+  return getSignedUrl(
+    storageClient,
+    new GetObjectCommand({
+      Bucket: storageBucket,
+      Key: modelVersion.storageKey,
+    }),
+    { expiresIn: DOWNLOAD_URL_LIFETIME_SECONDS },
+  );
+}

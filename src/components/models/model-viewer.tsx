@@ -3,8 +3,12 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
+import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { KTX2Loader } from "three/addons/loaders/KTX2Loader.js";
+import { refreshModelDownloadUrl } from "@/app/(dashboard)/projects/[projectId]/model-actions";
 import {
   getModelStatistics,
   type ModelStatistics,
@@ -19,6 +23,10 @@ type ModelViewerProps = {
   annotations: readonly ModelAnnotation[];
   canAnnotate: boolean;
   selectedAnnotationId: string | null;
+  focusRequest?: {
+    annotationId: string;
+    nonce: number;
+  } | null;
   onAnnotationSelect: (annotationId: string | null) => void;
 };
 
@@ -179,6 +187,36 @@ function createAnnotationPins(
 
   return group;
 }
+
+function disposeAnnotationPins(group: THREE.Group) {
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+
+  group.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) {
+      return;
+    }
+
+    geometries.add(object.geometry);
+
+    const objectMaterials = Array.isArray(object.material)
+      ? object.material
+      : [object.material];
+
+    for (const material of objectMaterials) {
+      materials.add(material);
+    }
+  });
+
+  for (const material of materials) {
+    material.dispose();
+  }
+
+  for (const geometry of geometries) {
+    geometry.dispose();
+  }
+}
+
 function updateAnnotationPinSelection(
   group: THREE.Group | null,
   selectedAnnotationId: string | null,
@@ -252,6 +290,7 @@ export function ModelViewer({
   annotations,
   canAnnotate,
   selectedAnnotationId,
+  focusRequest = null,
   onAnnotationSelect,
 }: ModelViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -273,9 +312,56 @@ export function ModelViewer({
 
   const [annotationDraft, setAnnotationDraft] =
     useState<AnnotationDraft | null>(null);
+  const [reloadAttempt, setReloadAttempt] = useState(0);
+  const [isRetrying, setIsRetrying] = useState(false);
+
+  const loadedModelRef = useRef<THREE.Object3D | null>(null);
+  const modelBoundsRef = useRef<THREE.Box3 | null>(null);
   const annotationPinsRef = useRef<THREE.Group | null>(null);
+  const focusCameraOnPointRef = useRef<
+    ((position: { x: number; y: number; z: number }) => void) | null
+  >(null);
+  const annotationsRef = useRef(annotations);
+  const canAnnotateRef = useRef(canAnnotate);
+  const loadUrlRef = useRef(modelUrl);
   const selectedAnnotationIdRef = useRef(selectedAnnotationId);
   const onAnnotationSelectRef = useRef(onAnnotationSelect);
+
+  useEffect(() => {
+    loadUrlRef.current = modelUrl;
+  }, [modelUrl]);
+
+  useEffect(() => {
+    canAnnotateRef.current = canAnnotate;
+  }, [canAnnotate]);
+
+  useEffect(() => {
+    annotationsRef.current = annotations;
+
+    const loadedModel = loadedModelRef.current;
+    const modelBounds = modelBoundsRef.current;
+
+    if (!loadedModel || !modelBounds) {
+      return;
+    }
+
+    if (annotationPinsRef.current) {
+      loadedModel.remove(annotationPinsRef.current);
+      disposeAnnotationPins(annotationPinsRef.current);
+      annotationPinsRef.current = null;
+    }
+
+    const annotationPins = createAnnotationPins(annotations, modelBounds);
+
+    if (annotationPins) {
+      annotationPinsRef.current = annotationPins;
+      updateAnnotationPinSelection(
+        annotationPins,
+        selectedAnnotationIdRef.current,
+      );
+      loadedModel.add(annotationPins);
+    }
+  }, [annotations]);
 
   useEffect(() => {
     selectedAnnotationIdRef.current = selectedAnnotationId;
@@ -285,6 +371,22 @@ export function ModelViewer({
       selectedAnnotationId,
     );
   }, [selectedAnnotationId]);
+
+  useEffect(() => {
+    if (!focusRequest) {
+      return;
+    }
+
+    const annotation = annotationsRef.current.find(
+      (item) => item.id === focusRequest.annotationId,
+    );
+
+    if (!annotation) {
+      return;
+    }
+
+    focusCameraOnPointRef.current?.(annotation.position);
+  }, [focusRequest]);
 
   useEffect(() => {
     onAnnotationSelectRef.current = onAnnotationSelect;
@@ -337,6 +439,21 @@ export function ModelViewer({
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.screenSpacePanning = true;
+
+    let cameraTransition: {
+      startTime: number;
+      durationMs: number;
+      fromPosition: THREE.Vector3;
+      toPosition: THREE.Vector3;
+      fromTarget: THREE.Vector3;
+      toTarget: THREE.Vector3;
+    } | null = null;
+
+    function cancelCameraTransition() {
+      cameraTransition = null;
+    }
+
+    controls.addEventListener("start", cancelCameraTransition);
 
     const hemisphereLight = new THREE.HemisphereLight(0xffffff, 0x222233, 1.5);
     scene.add(hemisphereLight);
@@ -498,7 +615,7 @@ export function ModelViewer({
 
       onAnnotationSelectRef.current(null);
       selectObject(intersection.object);
-      if (canAnnotate) {
+      if (canAnnotateRef.current) {
         loadedModel.updateWorldMatrix(true, false);
 
         const modelPosition = loadedModel.worldToLocal(
@@ -526,8 +643,19 @@ export function ModelViewer({
     viewerCanvas.addEventListener("pointercancel", handlePointerCancel);
 
     const loader = new GLTFLoader();
+    const dracoLoader = new DRACOLoader();
+    dracoLoader.setDecoderPath("/decoders/draco/");
+    loader.setDRACOLoader(dracoLoader);
+
+    const ktx2Loader = new KTX2Loader();
+    ktx2Loader.setTranscoderPath("/decoders/basis/");
+    ktx2Loader.detectSupport(renderer);
+    loader.setKTX2Loader(ktx2Loader);
+
+    loader.setMeshoptDecoder(MeshoptDecoder);
+
     loader.load(
-      modelUrl,
+      loadUrlRef.current,
       (gltf) => {
         if (disposed) {
           disposeModel(gltf.scene);
@@ -535,6 +663,7 @@ export function ModelViewer({
         }
 
         loadedModel = gltf.scene;
+        loadedModelRef.current = loadedModel;
         getGltfNodeIndex = (object) => {
           let current: THREE.Object3D | null = object;
 
@@ -567,10 +696,14 @@ export function ModelViewer({
           setIsWireframeEnabled(wireframeEnabled);
         };
         const modelBounds = frameModel(loadedModel, camera, controls);
+        modelBoundsRef.current = modelBounds;
 
         if (modelBounds) {
           const grid = createModelGrid(modelBounds);
-          const annotationPins = createAnnotationPins(annotations, modelBounds);
+          const annotationPins = createAnnotationPins(
+            annotationsRef.current,
+            modelBounds,
+          );
           if (annotationPins) {
             annotationPinsRef.current = annotationPins;
 
@@ -593,7 +726,46 @@ export function ModelViewer({
         }
         controls.saveState();
         resetCameraRef.current = () => {
+          cancelCameraTransition();
           controls.reset();
+        };
+
+        focusCameraOnPointRef.current = (localPos) => {
+          if (!loadedModel || !modelBounds) {
+            return;
+          }
+
+          loadedModel.updateWorldMatrix(true, false);
+          const worldTarget = loadedModel.localToWorld(
+            new THREE.Vector3(localPos.x, localPos.y, localPos.z),
+          );
+
+          const sphere = modelBounds.getBoundingSphere(new THREE.Sphere());
+          const offsetDirection = camera.position.clone().sub(worldTarget);
+
+          if (offsetDirection.lengthSq() < 1e-6) {
+            offsetDirection.set(1, 0.6, 1);
+          }
+          offsetDirection.normalize();
+
+          const desiredDistance = THREE.MathUtils.clamp(
+            sphere.radius * 0.9,
+            controls.minDistance * 2.5,
+            controls.maxDistance * 0.8,
+          );
+
+          const toPosition = worldTarget
+            .clone()
+            .addScaledVector(offsetDirection, desiredDistance);
+
+          cameraTransition = {
+            startTime: performance.now(),
+            durationMs: 450,
+            fromPosition: camera.position.clone(),
+            toPosition,
+            fromTarget: controls.target.clone(),
+            toTarget: worldTarget,
+          };
         };
 
         if (gltf.animations.length > 0) {
@@ -620,6 +792,28 @@ export function ModelViewer({
     renderer.setAnimationLoop((time) => {
       const deltaSeconds = Math.min((time - previousTime) / 1000, 0.1);
       previousTime = time;
+
+      if (cameraTransition) {
+        const elapsed = time - cameraTransition.startTime;
+        const progress = Math.min(elapsed / cameraTransition.durationMs, 1);
+        const eased = 1 - Math.pow(1 - progress, 3);
+
+        camera.position.lerpVectors(
+          cameraTransition.fromPosition,
+          cameraTransition.toPosition,
+          eased,
+        );
+        controls.target.lerpVectors(
+          cameraTransition.fromTarget,
+          cameraTransition.toTarget,
+          eased,
+        );
+
+        if (progress >= 1) {
+          cameraTransition = null;
+        }
+      }
+
       animationMixer?.update(deltaSeconds);
       controls.update();
       selectionHelper?.update();
@@ -628,12 +822,18 @@ export function ModelViewer({
 
     return () => {
       disposed = true;
+      cancelCameraTransition();
       resetCameraRef.current = null;
+      focusCameraOnPointRef.current = null;
       toggleGridRef.current = null;
       toggleWireframeRef.current = null;
       clearSelectionRef.current = null;
-      annotationPinsRef.current = null;
+      loadedModelRef.current = null;
+      modelBoundsRef.current = null;
+      dracoLoader.dispose();
+      ktx2Loader.dispose();
       resizeObserver.disconnect();
+      controls.removeEventListener("start", cancelCameraTransition);
       controls.dispose();
       viewerCanvas.removeEventListener("pointerdown", handlePointerDown);
       viewerCanvas.removeEventListener("pointerup", handlePointerUp);
@@ -645,11 +845,20 @@ export function ModelViewer({
       }
 
       if (loadedModel) {
+        if (annotationPinsRef.current) {
+          loadedModel.remove(annotationPinsRef.current);
+          disposeAnnotationPins(annotationPinsRef.current);
+          annotationPinsRef.current = null;
+        }
+
         animationMixer?.stopAllAction();
         animationMixer?.uncacheRoot(loadedModel);
 
         scene.remove(loadedModel);
         disposeModel(loadedModel);
+      } else if (annotationPinsRef.current) {
+        disposeAnnotationPins(annotationPinsRef.current);
+        annotationPinsRef.current = null;
       }
 
       environmentRenderTarget.dispose();
@@ -659,7 +868,25 @@ export function ModelViewer({
       }
       renderer.dispose();
     };
-  }, [annotations, canAnnotate, modelUrl]);
+  }, [modelVersionId, reloadAttempt]);
+
+  async function handleRetryLoad() {
+    setIsRetrying(true);
+    setStatus("loading");
+
+    try {
+      const refreshed = await refreshModelDownloadUrl(modelVersionId);
+
+      if (refreshed.success) {
+        loadUrlRef.current = refreshed.downloadUrl;
+      }
+    } catch (error) {
+      console.error("Could not refresh download URL before retrying:", error);
+    } finally {
+      setIsRetrying(false);
+      setReloadAttempt((attempt) => attempt + 1);
+    }
+  }
 
   async function toggleFullscreen() {
     const container = containerRef.current;
@@ -915,8 +1142,21 @@ export function ModelViewer({
       )}
 
       {status === "error" && (
-        <div className="absolute inset-0 grid place-items-center bg-black/70">
-          <p className="text-sm text-red-400">The model could not be loaded.</p>
+        <div className="absolute inset-0 grid place-items-center bg-black/70 p-6 text-center">
+          <div className="space-y-3">
+            <p className="text-sm text-red-400">
+              The model could not be loaded.
+            </p>
+
+            <button
+              type="button"
+              onClick={handleRetryLoad}
+              disabled={isRetrying}
+              className="rounded-lg border border-white/15 bg-white/10 px-4 py-2 text-sm font-medium text-white transition hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isRetrying ? "Retrying..." : "Retry"}
+            </button>
+          </div>
         </div>
       )}
     </div>

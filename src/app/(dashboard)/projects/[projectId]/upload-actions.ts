@@ -3,11 +3,13 @@
 import { randomUUID } from "node:crypto";
 import {
   DeleteObjectCommand,
+  GetObjectCommand,
   HeadObjectCommand,
   PutObjectCommand,
 } from "@aws-sdk/client-s3";
-import { and, eq, max } from "drizzle-orm";
+import { and, eq, lt, max } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { z } from "zod";
 
 import { db } from "@/db";
@@ -15,11 +17,65 @@ import { getCurrentWorkspaceMembership } from "@/data/workspaces";
 import { getProjectForCurrentWorkspace } from "@/data/projects";
 import { modelVersions, projects } from "@/db/schema";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { GLB_HEADER_READ_BYTES, validateGlbHeader } from "@/lib/glb-validation";
 import { storageBucket, storageClient } from "@/lib/storage";
 import {
   MAX_MODEL_FILE_SIZE_BYTES,
   MODEL_CONTENT_TYPE,
 } from "@/config/model-upload";
+
+const STALE_PENDING_UPLOAD_MS = 15 * 60 * 1000; // 15 minutes (3x presigned PUT TTL)
+
+async function cleanupStalePendingUploadsForProject(projectId: string) {
+  try {
+    const staleBefore = new Date(Date.now() - STALE_PENDING_UPLOAD_MS);
+
+    const staleRows = await db
+      .select({
+        id: modelVersions.id,
+        storageKey: modelVersions.storageKey,
+      })
+      .from(modelVersions)
+      .where(
+        and(
+          eq(modelVersions.projectId, projectId),
+          eq(modelVersions.status, "pending_upload"),
+          lt(modelVersions.createdAt, staleBefore),
+        ),
+      );
+
+    for (const row of staleRows) {
+      try {
+        await storageClient.send(
+          new DeleteObjectCommand({
+            Bucket: storageBucket,
+            Key: row.storageKey,
+          }),
+        );
+      } catch (deleteError) {
+        console.error(
+          "Failed to delete stale upload object from storage:",
+          deleteError,
+        );
+      }
+
+      await db
+        .update(modelVersions)
+        .set({
+          status: "failed",
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(modelVersions.id, row.id),
+            eq(modelVersions.status, "pending_upload"),
+          ),
+        );
+    }
+  } catch (error) {
+    console.error("Failed to clean up stale pending uploads:", error);
+  }
+}
 
 const prepareUploadsSchema = z.object({
   projectId: z.uuid(),
@@ -35,7 +91,7 @@ const prepareUploadsSchema = z.object({
   fileSizeBytes: z
     .number()
     .int()
-    .positive()
+    .min(GLB_HEADER_READ_BYTES, "File is too small to be a valid .glb model.")
     .max(
       MAX_MODEL_FILE_SIZE_BYTES,
       `File size cannot exceed ${MAX_MODEL_FILE_SIZE_BYTES / (1024 * 1024)} MB.`,
@@ -145,6 +201,10 @@ export async function prepareModelUpload(
       },
     );
 
+    after(async () => {
+      await cleanupStalePendingUploadsForProject(project.id);
+    });
+
     return {
       success: true,
       modelVersionId,
@@ -239,7 +299,35 @@ export async function completeModelUpload(
     const hasValidContentType =
       uploadedObject.ContentType === modelVersion.contentType;
 
+    let invalidUploadError: string | null = null;
+
     if (!hasValidSize || !hasValidContentType) {
+      invalidUploadError =
+        "Uploaded file does not match the expected size or content type.";
+    } else {
+      const headerObject = await storageClient.send(
+        new GetObjectCommand({
+          Bucket: storageBucket,
+          Key: modelVersion.storageKey,
+          Range: `bytes=0-${GLB_HEADER_READ_BYTES - 1}`,
+        }),
+      );
+
+      const headerBytes = headerObject.Body
+        ? await headerObject.Body.transformToByteArray()
+        : new Uint8Array();
+
+      const headerValidation = validateGlbHeader(
+        headerBytes,
+        modelVersion.fileSizeBytes,
+      );
+
+      if (!headerValidation.valid) {
+        invalidUploadError = headerValidation.reason;
+      }
+    }
+
+    if (invalidUploadError) {
       await storageClient.send(
         new DeleteObjectCommand({
           Bucket: storageBucket,
@@ -253,12 +341,16 @@ export async function completeModelUpload(
           status: "failed",
           updatedAt: new Date(),
         })
-        .where(eq(modelVersions.id, modelVersion.id));
+        .where(
+          and(
+            eq(modelVersions.id, modelVersion.id),
+            eq(modelVersions.status, "pending_upload"),
+          ),
+        );
 
       return {
         success: false,
-        error:
-          "Uploaded file does not match the expected size or content type.",
+        error: invalidUploadError,
       };
     }
 
@@ -286,6 +378,89 @@ export async function completeModelUpload(
     return {
       success: false,
       error: "Failed to complete model upload.",
+    };
+  }
+}
+
+export type AbortModelUploadResult =
+  { success: true } | { success: false; error: string };
+
+export async function abortModelUpload(
+  modelVersionId: string,
+): Promise<AbortModelUploadResult> {
+  const validId = z.uuid().safeParse(modelVersionId);
+
+  if (!validId.success) {
+    return {
+      success: false,
+      error: "Invalid model version ID.",
+    };
+  }
+
+  const membership = await getCurrentWorkspaceMembership();
+
+  if (!membership || membership.role === "viewer") {
+    return {
+      success: false,
+      error: "You do not have permission to abort this upload.",
+    };
+  }
+
+  try {
+    const [modelVersion] = await db
+      .select({
+        id: modelVersions.id,
+        storageKey: modelVersions.storageKey,
+        status: modelVersions.status,
+      })
+      .from(modelVersions)
+      .innerJoin(projects, eq(modelVersions.projectId, projects.id))
+      .where(
+        and(
+          eq(modelVersions.id, validId.data),
+          eq(projects.workspaceId, membership.workspaceId),
+        ),
+      )
+      .limit(1);
+
+    if (!modelVersion || modelVersion.status !== "pending_upload") {
+      return { success: true };
+    }
+
+    try {
+      await storageClient.send(
+        new DeleteObjectCommand({
+          Bucket: storageBucket,
+          Key: modelVersion.storageKey,
+        }),
+      );
+    } catch (deleteError) {
+      console.error(
+        "Failed to delete aborted upload object from storage:",
+        deleteError,
+      );
+    }
+
+    await db
+      .update(modelVersions)
+      .set({
+        status: "failed",
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(modelVersions.id, modelVersion.id),
+          eq(modelVersions.status, "pending_upload"),
+        ),
+      );
+
+    return { success: true };
+  } catch (error) {
+    console.error("Error aborting model upload:", error);
+
+    return {
+      success: false,
+      error: "Failed to clean up aborted upload.",
     };
   }
 }

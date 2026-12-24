@@ -1,12 +1,14 @@
 "use client";
 
 import {
+  abortModelUpload,
   completeModelUpload,
   prepareModelUpload,
 } from "@/app/(dashboard)/projects/[projectId]/upload-actions";
 import { MAX_MODEL_FILE_SIZE_BYTES } from "@/config/model-upload";
+import { GLB_HEADER_READ_BYTES, validateGlbHeader } from "@/lib/glb-validation";
 import { useRouter } from "next/navigation";
-import { type SubmitEvent, useState } from "react";
+import { type SubmitEvent, useEffect, useRef, useState } from "react";
 
 type ModelUploadProps = {
   projectId: string;
@@ -20,16 +22,33 @@ type DirectUploadOptions = {
   uploadUrl: string;
   contentType: string;
   onProgress: (percentage: number) => void;
+  onRequestCreated: (request: XMLHttpRequest) => void;
 };
+
+class UploadAbortedError extends Error {
+  constructor() {
+    super("Upload cancelled.");
+    this.name = "UploadAbortedError";
+  }
+}
+
+class DirectUploadError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DirectUploadError";
+  }
+}
 
 function uploadDirectlyToStorage({
   file,
   uploadUrl,
   contentType,
   onProgress,
+  onRequestCreated,
 }: DirectUploadOptions) {
   return new Promise<void>((resolve, reject) => {
     const request = new XMLHttpRequest();
+    onRequestCreated(request);
     request.open("PUT", uploadUrl);
     request.setRequestHeader("Content-Type", contentType);
 
@@ -45,23 +64,50 @@ function uploadDirectlyToStorage({
         resolve();
         return;
       }
-      reject(new Error(`Upload failed with status ${request.status}`));
+      reject(
+        new DirectUploadError(
+          `Storage upload failed (HTTP ${request.status}).`,
+        ),
+      );
     });
 
     request.addEventListener("error", () => {
-      reject(new Error("Upload failed due to a network error."));
+      reject(
+        new DirectUploadError(
+          "Storage upload failed due to a network or CORS error.",
+        ),
+      );
     });
+
+    request.addEventListener("abort", () => {
+      reject(new UploadAbortedError());
+    });
+
     request.send(file);
   });
 }
+
 export function ModelUpload({ projectId }: ModelUploadProps) {
   const router = useRouter();
+  const activeRequestRef = useRef<XMLHttpRequest | null>(null);
   const [phase, setPhase] = useState<UploadPhase>("idle");
   const [progress, setProgress] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const isBusy =
     phase === "preparing" || phase === "uploading" || phase === "verifying";
+
+  useEffect(() => {
+    return () => {
+      activeRequestRef.current?.abort();
+      activeRequestRef.current = null;
+    };
+  }, []);
+
+  function handleCancelUpload() {
+    activeRequestRef.current?.abort();
+    activeRequestRef.current = null;
+  }
 
   async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -82,12 +128,29 @@ export function ModelUpload({ projectId }: ModelUploadProps) {
       setErrorMessage("Only .glb files are supported for upload.");
       return;
     }
+
     if (file.size > MAX_MODEL_FILE_SIZE_BYTES) {
       setErrorMessage(
         `File size cannot exceed ${MAX_MODEL_FILE_SIZE_BYTES / (1024 * 1024)} MB.`,
       );
       return;
     }
+
+    const headerBuffer = await file
+      .slice(0, GLB_HEADER_READ_BYTES)
+      .arrayBuffer();
+    const headerValidation = validateGlbHeader(
+      new Uint8Array(headerBuffer),
+      file.size,
+    );
+
+    if (!headerValidation.valid) {
+      setErrorMessage(headerValidation.reason);
+      return;
+    }
+
+    let preparedModelVersionId: string | null = null;
+
     try {
       setPhase("preparing");
       const preparedUpload = await prepareModelUpload({
@@ -102,13 +165,19 @@ export function ModelUpload({ projectId }: ModelUploadProps) {
         return;
       }
 
+      preparedModelVersionId = preparedUpload.modelVersionId;
+
       setPhase("uploading");
       await uploadDirectlyToStorage({
         file,
         uploadUrl: preparedUpload.uploadUrl,
         contentType: preparedUpload.contentType,
         onProgress: setProgress,
+        onRequestCreated: (request) => {
+          activeRequestRef.current = request;
+        },
       });
+      activeRequestRef.current = null;
 
       setPhase("verifying");
 
@@ -126,10 +195,25 @@ export function ModelUpload({ projectId }: ModelUploadProps) {
       form.reset();
       router.refresh();
     } catch (error) {
-      console.error("Error during model upload:", error);
-      setErrorMessage(
-        "An unexpected error occurred during the upload process.",
-      );
+      activeRequestRef.current = null;
+
+      if (preparedModelVersionId) {
+        await abortModelUpload(preparedModelVersionId).catch((abortError) => {
+          console.error("Failed to clean up aborted upload:", abortError);
+        });
+      }
+
+      if (error instanceof UploadAbortedError) {
+        setErrorMessage("Upload cancelled.");
+      } else if (error instanceof DirectUploadError) {
+        setErrorMessage(error.message);
+      } else {
+        console.error("Error during model upload:", error);
+        setErrorMessage(
+          "An unexpected error occurred during the upload process.",
+        );
+      }
+
       setPhase("idle");
     }
   }
@@ -164,7 +248,17 @@ export function ModelUpload({ projectId }: ModelUploadProps) {
             />
           </div>
 
-          <p className="mt-2 text-xs text-zinc-400">Uploading {progress}%</p>
+          <div className="mt-2 flex items-center justify-between gap-2">
+            <p className="text-xs text-zinc-400">Uploading {progress}%</p>
+
+            <button
+              type="button"
+              onClick={handleCancelUpload}
+              className="text-xs text-zinc-400 hover:text-white"
+            >
+              Cancel
+            </button>
+          </div>
         </div>
       )}
 

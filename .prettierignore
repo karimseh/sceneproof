@@ -6,4 +6,5 @@ build
 package-lock.json
 next-env.d.ts
 public/models
+public/decoders
 drizzle/meta
